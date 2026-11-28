@@ -85,7 +85,7 @@ Uint8List unpad(Uint8List d) {
   return d.sublist(0, i);
 }
 
-Uint8List _3des(Uint8List key16, Uint8List data, bool encrypt) {
+Uint8List _tripleDes(Uint8List key16, Uint8List data, bool encrypt) {
   final key = _cat([key16, key16.sublist(0, 8)]);
   final c = CBCBlockCipher(DESedeEngine())..init(encrypt, ParametersWithIV(KeyParameter(key), Uint8List(8)));
   final out = Uint8List(data.length);
@@ -95,8 +95,8 @@ Uint8List _3des(Uint8List key16, Uint8List data, bool encrypt) {
   return out;
 }
 
-Uint8List encrypt3des(Uint8List key16, Uint8List data) => _3des(key16, data, true);
-Uint8List decrypt3des(Uint8List key16, Uint8List data) => _3des(key16, data, false);
+Uint8List encrypt3des(Uint8List key16, Uint8List data) => _tripleDes(key16, data, true);
+Uint8List decrypt3des(Uint8List key16, Uint8List data) => _tripleDes(key16, data, false);
 
 /// ISO 9797-1 MAC algorithm 3 (retail MAC) with padding method 2.
 Uint8List retailMac(Uint8List key16, List<int> message) {
