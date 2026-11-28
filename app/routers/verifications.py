@@ -5,6 +5,7 @@ import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -109,6 +110,44 @@ async def upload(vid: str, kind: str, file: UploadFile = File(...),
     return await store_media(db, v, kind, file)
 
 
+class ChipIn(BaseModel):
+    """Files read from the document's chip over NFC, base64: EF.SOD and DG1
+    (the MRZ) are needed, DG2 (the holder's photo) is what the selfie is matched
+    against. `access` is how the chip was opened (BAC or PACE)."""
+    sod: str = Field(max_length=200_000)
+    dg1: str = Field(max_length=2_000)
+    dg2: str | None = Field(default=None, max_length=2_000_000)
+    access: str | None = Field(default=None, pattern="^(BAC|PACE)$")
+
+
+@router.put("/{vid}/chip")
+def upload_chip(vid: str, body: ChipIn, client: ApiClient = Depends(require_client), db: Session = Depends(get_db)):
+    v = _get(db, client, vid)
+    _open(v)
+    return store_chip(db, v, body)
+
+
+def store_chip(db: Session, v: Verification, body: ChipIn) -> dict:
+    import base64
+    import json
+    files = {k: val for k, val in (("sod", body.sod), ("dg1", body.dg1), ("dg2", body.dg2)) if val}
+    try:
+        for val in files.values():
+            base64.b64decode(val, validate=True)
+    except ValueError as exc:
+        raise HTTPException(422, "chip files must be base64") from exc
+    data = json.dumps({**files, "access": body.access}).encode()
+    for old in [m for m in v.media if m.kind == "chip"]:
+        storage.delete(old.path)
+        v.media.remove(old)
+    db.flush()
+    mid = "med_" + secrets.token_hex(12)
+    v.media.append(Media(id=mid, kind="chip", path=storage.save(v.id, mid, data), sha256=crypto.sha256_hex(data)))
+    db.flush()
+    audit(db, "chip", "verification.chip_read", v.id, body.access)
+    return {"kind": "chip", "media_id": mid, "uploaded_media": sorted(m.kind for m in v.media)}
+
+
 async def store_media(db: Session, v: Verification, kind: str, file: UploadFile) -> dict:
     if kind not in service.allowed_media(v) or not re.fullmatch(r"[a-z_0-9]+", kind):
         raise HTTPException(422, f"kind must be one of {service.allowed_media(v)}")
@@ -142,7 +181,8 @@ def download(vid: str, kind: str, client: ApiClient = Depends(require_client), d
         raise HTTPException(404, "no such photo (never uploaded, or already purged)")
     data = storage.load(m.path, m.id)
     audit(db, f"client:{client.id}", "media.downloaded", v.id, kind)
-    ctype = "image/png" if data[:4] == b"\x89PNG" else "image/webp" if data[8:12] == b"WEBP" else "image/jpeg"
+    ctype = ("application/json" if kind == "chip" else "image/png" if data[:4] == b"\x89PNG"
+             else "image/webp" if data[8:12] == b"WEBP" else "image/jpeg")
     return Response(data, media_type=ctype, headers={"Cache-Control": "no-store"})
 
 

@@ -18,6 +18,56 @@ from . import face as facelib
 from .checks import FAIL, PASS, REVIEW, SKIPPED, auto_approval, check, overall
 
 
+def _chip(media: dict[str, bytes], doc, checks: list[dict]):  # noqa: ANN001
+    """The passport chip, when the phone read it: passive authentication, its
+    MRZ against the printed one, and its photo (returned as (embedding, px)
+    when the chip is authentic, to match the selfie against)."""
+    if "chip" not in media:
+        return None
+    import json
+
+    from . import chip as chiplib
+    s = get_settings()
+    try:
+        r = chiplib.read(json.loads(media["chip"]), s.csca_dir or s.data_dir / "csca")
+    except (chiplib.ChipError, ValueError) as exc:
+        checks.append(check("chip", REVIEW, "chip_unreadable", problem=str(exc)[:200]))
+        return None
+    detail = {"hash_algorithm": r.hash_algorithm, "issuer_country": r.issuer_country,
+              "issuer_trusted": r.issuer_trusted, "bad_groups": r.bad_groups}
+    if not r.hashes_ok:
+        checks.append(check("chip", FAIL, "chip_data_altered", **detail))
+        return None
+    if not r.signature_ok:
+        checks.append(check("chip", FAIL, "chip_signature_invalid", problem=r.problem, **detail))
+        return None
+    printed = doc.extracted.get("document_number")
+    on_chip = (r.mrz or {}).get("document_number")
+    if not r.mrz or not r.mrz.get("valid"):
+        checks.append(check("chip", REVIEW, "chip_unreadable", problem="DG1", **detail))
+        return None
+    if printed and on_chip and printed.replace("<", "") != on_chip.replace("<", ""):
+        checks.append(check("chip", FAIL, "chip_mrz_mismatch", **detail))
+        return None
+    if r.issuer_trusted is None:
+        checks.append(check("chip", SKIPPED, "chip_issuer_not_checked", **detail))
+    elif not r.issuer_trusted:
+        checks.append(check("chip", REVIEW, "chip_issuer_unknown", **detail))
+    else:
+        checks.append(check("chip", PASS, **detail))
+        # the chip's details are the document's own: fill what the photo missed
+        for k in ("document_number", "full_name", "surname", "given_names", "nationality", "date_of_birth", "sex",
+                  "expiry_date", "issuing_country"):
+            if r.mrz.get(k):
+                doc.extracted[k] = r.mrz[k]
+        doc.extracted["chip_verified"] = True
+        if r.face is not None:
+            faces = facelib.detect(r.face)
+            if faces:
+                return facelib.embed(r.face, faces[0]), int(min(faces[0].box[2], faces[0].box[3]))
+    return None
+
+
 @dataclass
 class Outcome:
     status: str
@@ -43,6 +93,9 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
 
     doc = document.analyze(front, back, document_type, country, claimed)
     checks += doc.checks
+    chip_face = _chip(media, doc, checks)
+    if chip_face is not None:
+        doc.face_embedding, doc.portrait_px = chip_face  # the chip's own photo is the one to match
     meta = catalog.TYPES.get(doc.extracted.get("document_type", document_type))
     needs_selfie = bool(meta and meta.needs_selfie)
 
@@ -94,7 +147,7 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
         scores["face_match"] = round(sim, 4)
         scores["face_score"] = round(100 * compat_scale(sim, s.face_match_threshold))
         detail = {"similarity": round(sim, 4), "threshold": s.face_match_threshold, "best_of": source,
-                  "id_photo_px": doc.portrait_px}
+                  "id_photo_px": doc.portrait_px, "id_photo": "chip" if doc.extracted.get("chip_verified") else "printed"}
         copy = integrity.selfie_copy_check(facelib.similarity(selfie_emb, doc.face_embedding))
         if copy:
             checks.append(copy)

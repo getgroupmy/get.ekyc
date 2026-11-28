@@ -68,7 +68,7 @@ def export_zip(db: Session, limit: int = 500) -> tuple[bytes, int]:
             }
             zf.writestr(f"{v.id}/result.json", json.dumps(label, indent=1, default=str))
             for m in v.media:
-                ext = "jpg"
+                ext = "json" if m.kind == "chip" else "jpg"
                 try:
                     zf.writestr(f"{v.id}/{m.kind}.{ext}", storage.load(m.path, m.id))
                 except FileNotFoundError:

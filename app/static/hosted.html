@@ -85,6 +85,9 @@ const T = {
     hold: "Hold still…", selfieCue: "Look straight at the camera",
     photoOf: "Photo {n} of {m}: {cue}", send: "Send", sending: "Sending…", error: "Something went wrong: {e}", tryAgain: "Try again",
     test: "TEST", left_short: "left", right_short: "right",
+    chip: "Read the chip", chipMsg: "Your {d} has a chip. Take off the phone case, place the phone flat on the passport's photo page or back cover, and hold still for a few seconds.",
+    chipStart: "Read the chip", chipSkip: "Skip", chipReading: "Reading the chip… keep still", chipOk: "✓ Chip read",
+    chipFail: "The chip could not be read: {e}. Try again, moving the phone slowly over the cover, or skip.",
   },
   ms: {
     loading: "Memuatkan…", invalid: "Pautan ini tidak sah", invalidMsg: "Kembali ke aplikasi dan mulakan semakan semula.",
@@ -108,6 +111,9 @@ const T = {
     hold: "Jangan bergerak…", selfieCue: "Pandang tepat ke kamera",
     photoOf: "Gambar {n} daripada {m}: {cue}", send: "Hantar", sending: "Menghantar…", error: "Ralat: {e}", tryAgain: "Cuba lagi",
     test: "UJIAN", left_short: "kiri", right_short: "kanan",
+    chip: "Baca cip", chipMsg: "{d} anda mempunyai cip. Tanggalkan sarung telefon, letakkan telefon rata pada halaman foto atau kulit belakang pasport, dan jangan bergerak beberapa saat.",
+    chipStart: "Baca cip", chipSkip: "Langkau", chipReading: "Membaca cip… jangan bergerak", chipOk: "✓ Cip dibaca",
+    chipFail: "Cip tidak dapat dibaca: {e}. Cuba lagi, gerakkan telefon perlahan di atas kulit pasport, atau langkau.",
   },
 };
 const $ = id => document.getElementById(id);
@@ -182,9 +188,11 @@ function shrink(blob, max = 2000) {
     img.src = url;
   });
 }
+// The app can read a document's chip over NFC (GET eKYC SDK opens the page with ?nfc=1).
+const nfcApp = new URLSearchParams(location.search).get("nfc") === "1" && embedded();
 async function put(kind, blob) {
   const fd = new FormData(); fd.append("file", blob, kind + ".jpg");
-  return call("/media/" + kind, { method: "PUT", body: fd });
+  return call("/media/" + kind + (nfcApp && kind === "document_front" ? "?nfc=1" : ""), { method: "PUT", body: fd });
 }
 function pick(input) {
   return new Promise(res => { input.value = ""; input.onchange = () => res(input.files[0] || null); input.click(); });
@@ -267,7 +275,31 @@ function side(kind) {
   function next() {
     if (kind === "document_front" && (doc?.needs_back)) return side("document_back");
     const person = doc ? doc.needs_selfie !== false : S.needs_selfie !== false;
+    if (nfcApp && doc?.chip_key) return chipStep(() => person ? face() : submit());
     person ? face() : submit();
+  }
+}
+// The chip of an ePassport / eMRTD card: the app reads it over NFC (a page
+// cannot) and sends it to get.ekyc itself, then calls window.ekycChipDone.
+function chipStep(then) {
+  progress(2);
+  let busy = false, note = null;
+  render = () => show(h("h1", {}, t("chip")), h("p", {}, t("chipMsg", { d: doc.name || "document" })),
+    h("div", { class: "doc" }, h("span", { style: "font-size:64px" }, "📶")),
+    note ? h("div", { class: "note " + note.cls }, note.text) : null, h("div", { class: "spacer" }),
+    busy ? h("div", { class: "spin" }) : null, busy ? h("p", { class: "mute", style: "text-align:center" }, t("chipReading")) : null,
+    busy ? null : h("button", { class: "btn", onclick: start }, t("chipStart")),
+    busy ? null : h("button", { class: "btn alt", onclick: () => { track("chip_skipped"); then(); } }, t("chipSkip")));
+  render();
+  function start() {
+    busy = true; note = null; render(); track("chip_start");
+    window.ekycChipDone = r => {
+      busy = false; window.ekycChipDone = null;
+      if (r?.ok) { track("chip_read", r.access || ""); note = { cls: "ok", text: t("chipOk") }; render(); setTimeout(then, 700); }
+      else { track("chip_failed", r?.error || ""); note = { cls: "bad", text: t("chipFail", { e: r?.error || "?" }) }; render(); }
+    };
+    const sent = bridge({ event: "nfc_read", keys: doc.chip_key, upload_url: location.origin + base + "/chip" });
+    if (!sent) window.ekycChipDone({ ok: false, error: "no app" });
   }
 }
 // The rear camera with a card guide. Resolves to a photo, null (cancelled) or

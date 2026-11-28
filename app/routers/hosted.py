@@ -30,7 +30,7 @@ from .. import crypto, service, storage
 from ..config import get_settings
 from ..db import Verification, audit, get_db, utcnow
 from ..pipeline.catalog import TYPES
-from .verifications import start_processing, store_media
+from .verifications import ChipIn, start_processing, store_chip, store_media
 
 router = APIRouter(prefix="/v1/hosted", tags=["hosted"])
 
@@ -151,8 +151,13 @@ def give_consent(token: str, body: ConsentIn, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
-def _summary(det: dict) -> dict:
+def _summary(det: dict, nfc: bool = False) -> dict:
     out = {k: det.get(k) for k in ("name", "category", "needs_selfie", "needs_back", "readable", "not_document")}
+    # Only to an app that can read the chip (it says so with ?nfc=1): the keys
+    # are the person's own passport number and dates, which open their chip.
+    out["chip"] = bool(det.get("chip_key"))
+    if nfc and det.get("chip_key"):
+        out["chip_key"] = det["chip_key"]
     if out["not_document"]:
         out["name"] = None  # nothing was recognised; do not name a guess
     if det.get("subtype") and det.get("document_type") == "national_id":
@@ -161,7 +166,7 @@ def _summary(det: dict) -> dict:
 
 
 @router.put("/{token}/media/{kind}")
-async def upload(token: str, kind: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def upload(token: str, kind: str, file: UploadFile = File(...), nfc: bool = False, db: Session = Depends(get_db)):
     v = _by_token(db, token)
     _open(v)
     if v.consent is None:
@@ -177,8 +182,20 @@ async def upload(token: str, kind: str, file: UploadFile = File(...), db: Sessio
         except Exception:  # noqa: BLE001 - detection is a convenience; the full check runs on submit
             det = {}
         _remember(out["media_id"], det)
-        resp["document"] = _summary(det)
+        resp["document"] = _summary(det, nfc)
     return resp
+
+
+@router.put("/{token}/chip")
+def upload_chip(token: str, body: ChipIn, db: Session = Depends(get_db)):
+    """The app read the document's chip over NFC (the page cannot): it sends
+    the files here with the page's own link token."""
+    v = _by_token(db, token)
+    _open(v)
+    if v.consent is None:
+        raise HTTPException(428, "accept the notice first")
+    out = store_chip(db, v, body)
+    return {"kind": "chip", "uploaded": out["uploaded_media"]}
 
 
 @router.post("/{token}/submit", status_code=202)

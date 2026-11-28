@@ -16,3 +16,4 @@ python-stdnum>=2.0,<3  # national ID check digits (LGPL, used unmodified)
 # On a CPU without AVX (Celeron NAS) set EKYC_OCR_ENGINE=openvino and add: openvino
 rapidocr==3.10.0
 onnxruntime>=1.18
+asn1crypto>=1.5

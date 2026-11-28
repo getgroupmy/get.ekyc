@@ -25,4 +25,10 @@ def detect(data: bytes) -> dict:
         "readable": data_check.get("status") == "pass",
         "issue": data_check.get("code"),
         "not_document": data_check.get("code") == "not_a_document",
+        # what opens the chip of an ePassport / eMRTD card (BAC / PACE with the MRZ),
+        # only when its check digits passed
+        "chip_key": ({k: ex.get(k) for k in ("document_number", "date_of_birth", "expiry_date")}
+                     if ex.get("source") == "mrz" and data_check.get("status") == "pass"
+                     and doc_type in ("passport", "national_id", "residence_permit")
+                     and all(ex.get(k) for k in ("document_number", "date_of_birth", "expiry_date")) else None),
     }

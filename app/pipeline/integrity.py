@@ -57,7 +57,7 @@ def editor_used(data: bytes) -> str | None:
 
 
 def edited_check(media: dict[str, bytes]) -> dict:
-    found = {k: e for k, d in media.items() if (e := editor_used(d))}
+    found = {k: e for k, d in media.items() if k != "chip" and (e := editor_used(d))}
     if found:
         return check("image_integrity", REVIEW, "image_edited", editors=found)
     return check("image_integrity", PASS)

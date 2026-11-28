@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     name_match_threshold: int = 80  # 0-100 fuzzy score for claimed name vs document
     # Optional passive anti-spoof model (see README). Used only if the file exists.
     passive_liveness_model: Path | None = None  # default: <models_dir>/antispoof.onnx
+    # Trusted Country Signing CA certificates / ICAO master lists (.pem .der .cer .crt .ml)
+    # for the passport chip check. Default: <data_dir>/csca. Empty: chips are read but
+    # their issuer is not proven, so they do not confirm a document.
+    csca_dir: Path | None = None
     passive_liveness_threshold: float = 0.5  # real-minus-spoof logit margin below this is flagged
     passive_liveness_action: str = "review"  # "review" or "reject"
 

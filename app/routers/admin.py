@@ -201,6 +201,18 @@ def get_media(mid: str, db: Session = Depends(get_db), ctx: Ctx = Depends(need("
         raise HTTPException(404, "media not found")
     _verification_for(db, ctx, m.verification_id)
     data = storage.load(m.path, m.id)
+    if m.kind == "chip":  # show the holder's photo from the chip
+        import base64
+        import json
+
+        import cv2
+
+        from ..pipeline.chip import read_dg2_face
+        dg2 = json.loads(data).get("dg2")
+        face = read_dg2_face(base64.b64decode(dg2)) if dg2 else None
+        if face is None:
+            raise HTTPException(404, "no photo on the chip")
+        data = cv2.imencode(".jpg", face)[1].tobytes()
     kind = "image/png" if data[:4] == b"\x89PNG" else "image/webp" if data[8:12] == b"WEBP" else "image/jpeg"
     audit(db, ctx.actor, "media.viewed", m.verification_id, m.kind)
     return Response(data, media_type=kind, headers={"Cache-Control": "no-store"})
