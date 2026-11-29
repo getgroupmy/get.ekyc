@@ -539,6 +539,26 @@ def delete_admin(username: str, db: Session = Depends(get_db), ctx: Ctx = Depend
     audit(db, ctx.actor, "admin.deleted", detail=a.username)
 
 
+# --- country certificates for the passport chip (BSI CSCA master list) -----------------------
+@router.get("/csca")
+def csca_status(ctx: Ctx = Depends(need("compliance.view"))):
+    from .. import csca
+    return csca.status()
+
+
+@router.post("/csca/refresh")
+def csca_refresh(db: Session = Depends(get_db), ctx: Ctx = Depends(need("compliance.manage"))):
+    from .. import csca
+    try:
+        out = csca.refresh(by=ctx.username or "token")
+    except csca.CscaError as exc:
+        audit(db, ctx.actor, "csca.update_failed", detail=str(exc)[:300])
+        db.commit()
+        raise HTTPException(409, str(exc)) from exc
+    audit(db, ctx.actor, "csca.updated" if out["changed"] else "csca.checked", detail=str(out.get("issued")))
+    return {**out, **csca.status()}
+
+
 # --- the improvement set (owner only) -------------------------------------------------------
 @router.get("/improvement")
 def improvement_summary(db: Session = Depends(get_db), ctx: Ctx = Depends(need("improvement.export"))):

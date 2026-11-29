@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     # for the passport chip check. Default: <data_dir>/csca. Empty: chips are read but
     # their issuer is not proven, so they do not confirm a document.
     csca_dir: Path | None = None
+    csca_auto_update: bool = True  # fetch the BSI CSCA master list when missing, then check weekly
     passive_liveness_threshold: float = 0.5  # real-minus-spoof logit margin below this is flagged
     passive_liveness_action: str = "review"  # "review" or "reject"
 

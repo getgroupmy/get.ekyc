@@ -248,6 +248,14 @@ def housekeeping() -> None:
             log.info("sanctions list updated; %d verification(s) sent to review", hits)
     except Exception:  # noqa: BLE001
         log.exception("sanctions refresh failed")
+    try:
+        from . import csca
+        if get_settings().csca_auto_update and csca.due():
+            out = csca.refresh()
+            if out.get("changed"):
+                log.info("country certificates updated to the %s list", out.get("issued"))
+    except Exception as exc:  # noqa: BLE001 - offline or the BSI page changed: try again next time
+        log.warning("country certificate update failed: %s", exc)
     now = utcnow()
     with session_scope() as db:
         stale = select(Verification).where(Verification.status == "created",

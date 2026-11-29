@@ -193,6 +193,12 @@
       <ul id="syswait"></ul>
       <p class="bar"><button class="btn" id="syscheck">Check for updates</button><button class="btn primary hide" id="sysgo">Update now</button><span id="sysmsg" class="mute"></span></p>
     </div>
+    <div class="card hide" id="cscacard">
+      <h2>Country certificates (passport chips)</h2>
+      <p class="mute">The Country Signing CA certificates a passport chip is checked against, from the German BSI's CSCA Master List. The server checks for a new issue once a week by itself; every change is in the changelog below.</p>
+      <p id="cscasum"></p>
+      <p class="bar"><button class="btn" id="cscago">Check for update</button><span id="cscamsg" class="mute"></span></p>
+    </div>
     <div class="card hide" id="impcard">
       <h2>Improvement set</h2>
       <p class="mute">Owners only. Real checks of the last <b id="impdays">7</b> days (not test runs, not erased ones), kept to measure and improve the engine: the photos and what get.ekyc made of them, with any reviewer's decision. The download holds personal data: keep it safe, use it only to improve get.ekyc, and delete it when done. Every download is in the audit trail.</p>
@@ -308,15 +314,41 @@ $("impgo").onclick = async () => {
     $("impmsg").textContent = "Downloaded.";
   } catch (e) { $("impmsg").textContent = e.message; }
 };
+function showCsca(s) {
+  $("cscasum").textContent = s.installed
+    ? `Installed: the ${s.issued || "?"} list · ${s.certificates} certificates from ${s.countries.length} countries` +
+      (s.countries.includes("MY") ? " (Malaysia included)" : " (Malaysia NOT included)") +
+      ` · last checked ${s.checked_at ? when(s.checked_at) : "never"}` + (s.last_result && s.last_result !== "installed" && s.last_result !== "up to date" ? ` · ${s.last_result}` : "") +
+      (s.other_files.length ? ` · plus your own files: ${s.other_files.join(", ")}` : "")
+    : "Not installed yet: chips are read but cannot confirm a document." + (s.last_result ? ` Last try: ${s.last_result}` : "");
+}
+async function loadCsca() {
+  $("cscacard").classList.toggle("hide", !may("compliance.view"));
+  $("cscago").classList.toggle("hide", !may("compliance.manage"));
+  if (!may("compliance.view")) return;
+  try { showCsca(await json("/csca")); } catch (e) { $("cscasum").textContent = e.message; }
+}
+$("cscago").onclick = async () => {
+  $("cscamsg").textContent = "Checking the BSI…"; $("cscago").disabled = true;
+  try {
+    const r = await json("/csca/refresh", { method: "POST" });
+    showCsca(r);
+    $("cscamsg").textContent = r.changed ? `Updated to the ${r.issued} list` + (r.added?.length ? ` (new: ${r.added.join(", ")})` : "") : "Already up to date.";
+    if (r.changed) loadChanges();
+  } catch (e) { $("cscamsg").textContent = e.message; }
+  $("cscago").disabled = false;
+};
 async function loadChanges() {
   loadImprovement();
+  loadCsca();
   $("syscard").classList.toggle("hide", !may("system.update"));
   const d = await json("/changelog");
   const v = d.current || {};
   $("sysver").textContent = v.commit ? `Running ${v.commit} (${v.branch}) · ${v.subject} · ${when(v.date)}` : "Version unknown (not a git checkout).";
   $("clog").replaceChildren(...(d.entries.length ? d.entries.map(e => h("div", { class: "card", style: "margin:10px 0" },
     h("p", {}, h("span", { class: "pill " + (e.status === "failed" ? "rejected" : "approved") }, e.status), " ",
-      h("b", {}, e.status === "failed" ? "Update failed" : e.from ? `${e.from} → ${e.to}` : `Version ${e.to}`), " ",
+      h("b", {}, e.kind === "csca" ? `Country certificates: ${e.from ? e.from + " → " : ""}${e.to || "?"} list` :
+        e.status === "failed" ? "Update failed" : e.from ? `${e.from} → ${e.to}` : `Version ${e.to}`), " ",
       h("span", { class: "mute" }, `${when(e.at)} · ${e.how}${e.by ? " by " + e.by : ""}`)),
     e.error ? h("pre", {}, e.error) : "",
     e.changes?.length ? changeList(e.changes) : h("p", { class: "mute" }, e.status === "failed" ? "Nothing changed: the previous version kept running." : "No change details."))) :

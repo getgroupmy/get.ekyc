@@ -293,6 +293,11 @@ All thresholds are in `.env.example`.
 - API keys are stored hashed and shown once. Clients only see their own verifications.
 - Every view, decision and erasure is written to an audit trail without personal data.
 - `EKYC_RETENTION_DAYS` deletes images automatically after a decision; `DELETE` erases on request.
+- Passport chips (NFC) are checked against the Country Signing CA certificates in `<data>/csca`.
+  The server installs the German BSI's CSCA Master List there itself (signature checked, and after
+  the first install only under a German root it already trusts), checks for a new issue weekly, and
+  records each change in the changelog; Console → Changelog → Country certificates shows it and has
+  *Check for update*. Your own `.pem` / `.der` / `.cer` / `.crt` / `.ml` files in that folder count too.
 - The container runs as a non-root user with a read-only filesystem and no capabilities.
 - You are the data controller for ID and biometric data (PDPA in Malaysia). Get user consent in the app,
   set a retention period, and restrict who has the admin token.

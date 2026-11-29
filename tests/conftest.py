@@ -10,6 +10,7 @@ os.environ.update({
     "EKYC_DATA_DIR": _tmp,
     "EKYC_MODELS_DIR": os.environ.get("EKYC_MODELS_DIR", str(Path(__file__).parent.parent / "models")),
     "EKYC_SANCTIONS_ENABLED": "false",  # no downloads in tests; test_risk turns it on with a fixture list
+    "EKYC_CSCA_AUTO_UPDATE": "false",  # nor the BSI certificate list
 })
 
 import pytest  # noqa: E402

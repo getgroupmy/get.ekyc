@@ -98,3 +98,32 @@ def chip_files(lines: tuple[str, str], face_bgr, *, tamper: int | None = None, j
 
 def csca_pem(ca) -> bytes:
     return ca.public_bytes(serialization.Encoding.PEM)
+
+
+def master_list(certs: list, country: str = "DE", pki=None):
+    """A CSCA master list signed by a Master List Signer of a made-up `country` CSCA
+    (which is in the list, as Germany's is). Returns (bytes, the PKI used: pass it
+    back to sign a later list under the same root)."""
+    from app.pipeline.chip import CscaMasterList, _CertSet
+    pki = pki or make_pki(country)
+    root, signer_cert, signer_key = pki
+    body = CscaMasterList({"version": 0, "cert_list": _CertSet([
+        cms.Certificate.load(c.public_bytes(serialization.Encoding.DER)) for c in [root, *certs]])}).dump()
+    attrs = cms.CMSAttributes([
+        cms.CMSAttribute({"type": "content_type", "values": ["2.23.136.1.1.2"]}),
+        cms.CMSAttribute({"type": "message_digest", "values": [hashlib.sha256(body).digest()]}),
+    ])
+    sig = signer_key.sign(attrs.dump(), padding.PKCS1v15(), hashes.SHA256())
+    cert = cms.Certificate.load(signer_cert.public_bytes(serialization.Encoding.DER))
+    signed = cms.SignedData({
+        "version": "v3", "digest_algorithms": [algos.DigestAlgorithm({"algorithm": "sha256"})],
+        "encap_content_info": {"content_type": "2.23.136.1.1.2", "content": core.ParsableOctetString(body)},
+        "certificates": [cert],
+        "signer_infos": [cms.SignerInfo({
+            "version": "v1",
+            "sid": cms.SignerIdentifier({"issuer_and_serial_number": cms.IssuerAndSerialNumber({
+                "issuer": cert.issuer, "serial_number": cert.serial_number})}),
+            "digest_algorithm": {"algorithm": "sha256"}, "signed_attrs": attrs,
+            "signature_algorithm": {"algorithm": "sha256_rsa"}, "signature": sig})],
+    })
+    return cms.ContentInfo({"content_type": "signed_data", "content": signed}).dump(), pki

@@ -29,11 +29,11 @@ from pathlib import Path
 import numpy as np
 from asn1crypto import cms, core, x509
 from cryptography import x509 as cx509
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
-from . import mrz
+from . import ecc, mrz
 
 log = logging.getLogger(__name__)
 
@@ -162,24 +162,32 @@ def read_dg2_face(dg2: bytes) -> np.ndarray | None:
 _trust_cache: dict[str, list[cx509.Certificate]] = {}
 
 
+def master_list_certs(blob: bytes) -> tuple[list[cx509.Certificate], int]:
+    """The certificates in a master list (CMS SignedData around a CscaMasterList),
+    and how many could not be parsed (a few countries' are malformed; skipped)."""
+    info = cms.ContentInfo.load(blob)
+    ml = CscaMasterList.load(info["content"]["encap_content_info"]["content"].native)
+    certs, bad = [], 0
+    for c in ml["cert_list"]:
+        try:
+            certs.append(cx509.load_der_x509_certificate(c.dump()))
+        except ValueError:
+            bad += 1
+    return certs, bad
+
+
 def _load_certs(blob: bytes) -> list[cx509.Certificate]:
-    out: list[cx509.Certificate] = []
     if b"-----BEGIN CERTIFICATE-----" in blob:
         return list(cx509.load_pem_x509_certificates(blob))
     try:
         return [cx509.load_der_x509_certificate(blob)]
     except ValueError:
         pass
-    # an ICAO / national master list: CMS SignedData around a CscaMasterList
     try:
-        info = cms.ContentInfo.load(blob)
-        content = info["content"]["encap_content_info"]["content"].native
-        ml = CscaMasterList.load(content)
-        for c in ml["cert_list"]:
-            out.append(cx509.load_der_x509_certificate(c.dump()))
+        return master_list_certs(blob)[0]
     except Exception:  # noqa: BLE001 - not a master list either
         log.warning("CSCA store: a file that is neither a certificate nor a master list was skipped")
-    return out
+        return []
 
 
 def trusted_cscas(folder: Path | None) -> list[cx509.Certificate]:
@@ -194,6 +202,21 @@ def trusted_cscas(folder: Path | None) -> list[cx509.Certificate]:
         _trust_cache.clear()
         _trust_cache[key] = certs
     return _trust_cache[key]
+
+
+def verify_by(cert: cx509.Certificate, signature: bytes, data: bytes, hash_name: str, algo: str = "") -> None:
+    """Raises InvalidSignature unless `cert`'s key signed `data`. Keys on curves
+    given by explicit parameters (Brainpool…), which cryptography refuses, are
+    checked by ecc.verify."""
+    try:
+        pub = cert.public_key()
+    except (UnsupportedAlgorithm, ValueError):
+        spki = x509.Certificate.load(cert.public_bytes(serialization.Encoding.DER))[
+            "tbs_certificate"]["subject_public_key_info"].dump()
+        if not ecc.verify(spki, signature, data, hash_name):
+            raise InvalidSignature("ECDSA (explicit curve) signature does not verify") from None
+        return
+    _verify(pub, signature, data, hash_name, algo)
 
 
 def _verify(pub, signature: bytes, data: bytes, hash_name: str, algo: str) -> None:
@@ -217,6 +240,12 @@ def _issued_by(cert: cx509.Certificate, ca: cx509.Certificate) -> bool:
         return True
     except (ValueError, TypeError, InvalidSignature):
         return False
+    except UnsupportedAlgorithm:
+        try:
+            verify_by(ca, cert.signature, cert.tbs_certificate_bytes, cert.signature_hash_algorithm.name)
+            return True
+        except (InvalidSignature, ValueError, TypeError, UnsupportedAlgorithm):
+            return False
 
 
 # --- passive authentication ---------------------------------------------------------------
@@ -262,10 +291,10 @@ def authenticate(sod: bytes, groups: dict[int, bytes], csca_dir: Path | None,
         else:
             to_verify = content
         sig_algo = signer["signature_algorithm"]["algorithm"].native
-        _verify(dsc.public_key(), signer["signature"].native, to_verify, digest_name,
-                "rsassa_pss" if "pss" in sig_algo else sig_algo)
+        verify_by(dsc, signer["signature"].native, to_verify, digest_name,
+                  "rsassa_pss" if "pss" in sig_algo else sig_algo)
         out.signature_ok = True
-    except (InvalidSignature, ValueError, KeyError, IndexError, TypeError) as exc:
+    except (InvalidSignature, UnsupportedAlgorithm, ValueError, KeyError, IndexError, TypeError) as exc:
         out.problem = f"signature: {type(exc).__name__}"
         return out
 
