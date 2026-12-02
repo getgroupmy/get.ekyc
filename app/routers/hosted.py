@@ -120,8 +120,11 @@ def session_info(token: str, db: Session = Depends(get_db)):
         "expires_at": _expires(v).isoformat() + "Z",
         "document_type": v.document_type,
         "document_name": meta.name if meta else None,
-        "needs_selfie": meta.needs_selfie if meta else None,  # None = depends on the document (auto)
+        "needs_selfie": True if v.document_type == "selfie" else meta.needs_selfie if meta else None,  # None = auto
         "liveness_challenge": v.liveness_challenge if v.require_liveness else None,
+        "liveness_mode": (("three_step" if "portrait" in (v.liveness_challenge or []) else "turns")
+                          if v.require_liveness and v.liveness_challenge else None),
+        "selfie_only": v.document_type == "selfie",
         "consent_needed": v.consent is None,
         "consent_text": {lang: _consent_text(v, lang) for lang in CONSENT_TEXT},
         "uploaded": sorted(m.kind for m in v.media),
@@ -174,6 +177,8 @@ async def upload(token: str, kind: str, file: UploadFile = File(...), nfc: bool 
     out = await store_media(db, v, kind, file)
     db.commit()
     resp = {"kind": kind, "uploaded": out["uploaded_media"]}
+    if "check" in out:
+        resp["check"] = out["check"]
     if kind == "document_front":
         from ..pipeline.detect import detect
         data = storage.load(next(m.path for m in v.media if m.id == out["media_id"]), out["media_id"])
@@ -205,7 +210,7 @@ async def submit(token: str, background: BackgroundTasks, db: Session = Depends(
     if v.consent is None:
         raise HTTPException(428, "accept the notice first")
     front = next((m for m in v.media if m.kind == "document_front"), None)
-    if front is None:
+    if front is None and v.document_type != "selfie":
         raise HTTPException(422, {"message": "missing required media", "missing": ["document_front"]})
     if v.document_type == "auto" and v.require_liveness:
         # A document with no person on it (vehicle papers…) needs no selfie or turns.

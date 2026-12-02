@@ -21,9 +21,18 @@ from . import face as facelib
 from .checks import FAIL, PASS, REVIEW, check
 
 STEPS = ("center", "left", "right")
+MOVES = ("up", "down", "left", "right")
+THREE_STEP = "three_step"
 
 
-def new_challenge() -> list[str]:
+def is_three_step(challenge: list[str] | None) -> bool:
+    return bool(challenge) and "portrait" in challenge
+
+
+def new_challenge(mode: str = "turns") -> list[str]:
+    if mode == THREE_STEP:
+        # still selfie, ONE move the server picks, then the step-back portrait
+        return ["still", MOVES[secrets.randbelow(len(MOVES))], "portrait"]
     steps = list(STEPS)
     for i in range(len(steps) - 1, 0, -1):  # Fisher-Yates with a CSPRNG
         j = secrets.randbelow(i + 1)
@@ -56,6 +65,105 @@ def active(frames: list[np.ndarray], challenge: list[str], selfie_embedding: np.
     if sims and min(sims) < s.face_review_threshold:
         return check("liveness", FAIL, "liveness_face_mismatch", **detail)
     return check("liveness", PASS, **detail)
+
+
+def _best(img: np.ndarray | None):  # noqa: ANN202
+    faces = facelib.detect(img) if img is not None else []
+    return faces[0] if faces else None
+
+
+def move_seen(move: str, still: facelib.Face, moved: facelib.Face) -> tuple[bool, dict]:
+    """Did the head make `move` between the still selfie and this frame? Up and
+    down by the nose's place between eyes and mouth; left and right by a clear
+    turn either way (front cameras may mirror, so the side itself is not trusted)."""
+    s = get_settings()
+    d_pitch, d_yaw = moved.pitch - still.pitch, moved.yaw - still.yaw
+    detail = {"move": move, "pitch_change": round(d_pitch, 3), "yaw_change": round(d_yaw, 3)}
+    if move == "up":
+        return d_pitch <= -s.liveness_pitch_move, detail
+    if move == "down":
+        return d_pitch >= s.liveness_pitch_move, detail
+    return abs(d_yaw) >= s.liveness_yaw_turn, detail
+
+
+def portrait_problem(still: facelib.Face, far: facelib.Face) -> str | None:
+    """Why a step-back photo will not do as a face-and-shoulders portrait."""
+    s = get_settings()
+    x, y, w, h = far.box
+    if w < 80:
+        return "portrait_face_too_small"
+    if far.width_ratio > still.width_ratio * s.portrait_max_scale:
+        return "portrait_too_close"
+    if abs((x + w / 2) / far.img_w - 0.5) > 0.2:
+        return "portrait_not_centred"
+    if (y + h) / far.img_h > 0.7:
+        return "portrait_no_room_below"  # no space for the shoulders under the face
+    if abs(far.yaw) > 0.2:
+        return "portrait_not_frontal"
+    return None
+
+
+def precheck(kind: str, img: np.ndarray, selfie: np.ndarray | None, challenge: list[str]) -> dict | None:
+    """Right after an upload: is this move / portrait frame usable, so the page
+    can ask for a retake at once? The decision itself is made on submit."""
+    if not is_three_step(challenge) or kind not in ("selfie", "liveness_move", "portrait"):
+        return None
+    face = _best(img)
+    if face is None:
+        return {"ok": False, "hint": "liveness_no_face"}
+    if kind == "selfie":
+        ok = abs(face.yaw) <= get_settings().liveness_yaw_center
+        return {"ok": ok, "hint": None if ok else "still_not_frontal"}
+    still = _best(selfie) if selfie is not None else None
+    if still is None:
+        return None  # the selfie's own upload already said so
+    if kind == "liveness_move":
+        ok, _ = move_seen(challenge[1], still, face)
+        return {"ok": ok, "hint": None if ok else "move_not_seen"}
+    problem = portrait_problem(still, face)
+    return {"ok": problem is None, "hint": problem}
+
+
+def three_step(selfie: np.ndarray | None, selfie_embedding: np.ndarray | None, moved: np.ndarray | None,
+               portrait: np.ndarray | None, challenge: list[str]) -> list[dict]:
+    """The "liveness" check (still selfie + the one move asked for + the step
+    back, all the same person) and the "portrait" check (usable as a profile
+    picture). A photo of a photo cannot make the move asked for, nor step back."""
+    s = get_settings()
+    move = challenge[1]
+    if moved is None or portrait is None:
+        return [check("liveness", FAIL, "liveness_frames_missing", mode=THREE_STEP,
+                      missing=[k for k, v in (("liveness_move", moved), ("portrait", portrait)) if v is None])]
+    still, f_move, f_far = _best(selfie), _best(moved), _best(portrait)
+    if still is None or f_move is None or f_far is None:
+        step = "selfie" if still is None else "liveness_move" if f_move is None else "portrait"
+        return [check("liveness", FAIL, "liveness_no_face", mode=THREE_STEP, step=step)]
+    sims = {}
+    if selfie_embedding is not None:
+        sims = {"move": facelib.similarity(facelib.embed(moved, f_move), selfie_embedding),
+                "portrait": facelib.similarity(facelib.embed(portrait, f_far), selfie_embedding)}
+    seen, detail = move_seen(move, still, f_move)
+    scale = f_far.width_ratio / (still.width_ratio or 1.0)
+    detail.update(mode=THREE_STEP, still_yaw=round(still.yaw, 3), portrait_scale=round(scale, 3),
+                  min_similarity=round(min(sims.values()), 3) if sims else None)
+    out = []
+    if sims and min(sims.values()) < s.face_review_threshold:
+        return [check("liveness", FAIL, "liveness_face_mismatch", **detail)]
+    stepped_back = scale <= s.portrait_max_scale
+    if abs(still.yaw) > s.liveness_yaw_center:
+        out.append(check("liveness", REVIEW, "liveness_challenge_failed", step="still", **detail))
+    elif not seen or not stepped_back:
+        status = FAIL if s.liveness_move_action == "reject" else REVIEW
+        out.append(check("liveness", status, "liveness_challenge_failed",
+                         step="move" if not seen else "portrait", **detail))
+    else:
+        out.append(check("liveness", PASS, **detail))
+    problem = portrait_problem(still, f_far)
+    px = {"face_width_px": f_far.box[2], "scale": round(scale, 3)}
+    # A badly framed portrait does not put the identity in doubt: it is just not
+    # offered as a profile picture ("skipped", with why).
+    out.append(check("portrait", "skipped", problem, **px) if problem else check("portrait", PASS, **px))
+    return out
 
 
 _net = None

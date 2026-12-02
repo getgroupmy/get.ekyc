@@ -12,7 +12,9 @@ from .reasons import describe
 
 from .pipeline.catalog import TYPES as _TYPES
 
-DocumentType = Literal[("auto",) + tuple(_TYPES)]  # type: ignore[valid-type]
+# "selfie": no document, only the person's face, live (three-step liveness),
+# matched against the face from their latest approved identity verification.
+DocumentType = Literal[("auto", "selfie") + tuple(_TYPES)]  # type: ignore[valid-type]
 
 
 class Claimed(BaseModel):
@@ -37,6 +39,11 @@ class CreateVerification(BaseModel):
     external_ref: str | None = Field(default=None, max_length=200, description="Your user id")
     claimed: Claimed | None = None
     require_liveness: bool | None = None
+    liveness_mode: Literal["turns", "three_step"] | None = Field(
+        default=None,
+        description="turns (default): look straight, left and right. three_step: a still selfie, one random "
+                    "move (up / down / left / right) and a step-back face-and-shoulders portrait, which you "
+                    "can download as media kind 'portrait'. Always three_step for document_type 'selfie'.")
     test: bool = Field(default=False, description="A test run: never used for duplicates, deleted after 48 h")
     consent: Consent | None = None
     redirect_url: str | None = Field(
@@ -82,6 +89,8 @@ def verification_out(v: Verification, required: list[str], *, admin: bool = Fals
         "country": v.country,
         "require_liveness": v.require_liveness,
         "liveness_challenge": v.liveness_challenge if v.require_liveness else None,
+        "liveness_mode": (("three_step" if "portrait" in (v.liveness_challenge or []) else "turns")
+                          if v.require_liveness and v.liveness_challenge else None),
         "required_media": required,
         "uploaded_media": sorted(m.kind for m in v.media),
         "reasons": v.reasons or [],

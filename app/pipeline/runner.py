@@ -80,7 +80,9 @@ class Outcome:
 
 
 def run(media: dict[str, bytes], document_type: str, country: str | None, claimed: dict | None,
-        challenge: list[str] | None) -> Outcome:
+        challenge: list[str] | None, enrolled: np.ndarray | None = None) -> Outcome:
+    """`enrolled`: for document_type "selfie" (no document), the face from the
+    person's latest approved identity verification, to match the selfie against."""
     s = get_settings()
     checks: list[dict] = []
     scores: dict = {}
@@ -89,21 +91,29 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
         return images.decode(media[kind]) if kind in media else None
 
     front, back, selfie = img("document_front"), img("document_back"), img("selfie")
-    assert front is not None
-
-    doc = document.analyze(front, back, document_type, country, claimed)
-    checks += doc.checks
-    chip_face = _chip(media, doc, checks)
-    if chip_face is not None:
-        doc.face_embedding, doc.portrait_px = chip_face  # the chip's own photo is the one to match
-    meta = catalog.TYPES.get(doc.extracted.get("document_type", document_type))
-    needs_selfie = bool(meta and meta.needs_selfie)
+    selfie_only = document_type == "selfie"
+    three = liveness.is_three_step(challenge)
+    if selfie_only:
+        # No document: the person's own face, live, against the one enrolled (if any).
+        doc = document.DocumentResult()
+        doc.extracted = {"document_type": "selfie", "document_category": "selfie", "enrolled": enrolled is not None}
+        doc.face_embedding = enrolled
+        needs_selfie = True
+    else:
+        assert front is not None
+        doc = document.analyze(front, back, document_type, country, claimed)
+        checks += doc.checks
+        chip_face = _chip(media, doc, checks)
+        if chip_face is not None:
+            doc.face_embedding, doc.portrait_px = chip_face  # the chip's own photo is the one to match
+        meta = catalog.TYPES.get(doc.extracted.get("document_type", document_type))
+        needs_selfie = bool(meta and meta.needs_selfie)
 
     # liveness frames (decoded once, used three ways) ---------------------------
-    frames = [images.decode(media[f"liveness_{i + 1}"]) for i in range(len(challenge or []))
-              if f"liveness_{i + 1}" in media]
+    frames = [] if three else [images.decode(media[f"liveness_{i + 1}"]) for i in range(len(challenge or []))
+                               if f"liveness_{i + 1}" in media]
     center_frame = None
-    if challenge and len(frames) == len(challenge) and "center" in challenge:
+    if challenge and not three and len(frames) == len(challenge) and "center" in challenge:
         img_c = frames[challenge.index("center")]
         fc = facelib.detect(img_c)
         center_frame = (img_c, fc[0]) if fc else None
@@ -147,8 +157,9 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
         scores["face_match"] = round(sim, 4)
         scores["face_score"] = round(100 * compat_scale(sim, s.face_match_threshold))
         detail = {"similarity": round(sim, 4), "threshold": s.face_match_threshold, "best_of": source,
-                  "id_photo_px": doc.portrait_px, "id_photo": "chip" if doc.extracted.get("chip_verified") else "printed"}
-        copy = integrity.selfie_copy_check(facelib.similarity(selfie_emb, doc.face_embedding))
+                  "id_photo_px": doc.portrait_px,
+                  "id_photo": "enrolled" if selfie_only else "chip" if doc.extracted.get("chip_verified") else "printed"}
+        copy = None if selfie_only else integrity.selfie_copy_check(facelib.similarity(selfie_emb, doc.face_embedding))
         if copy:
             checks.append(copy)
         if sim >= s.face_match_threshold:
@@ -157,11 +168,15 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
             checks.append(check("face_match", REVIEW, "face_match_uncertain", **detail))
         else:
             checks.append(check("face_match", FAIL, "face_mismatch", **detail))
+    elif selfie_only and selfie_emb is not None:
+        checks.append(check("face_match", SKIPPED, "no_enrolled_face"))  # nobody verified under this external_ref yet
     elif needs_selfie or selfie is not None:
         checks.append(check("face_match", SKIPPED, "face_missing"))
 
     # active liveness --------------------------------------------------------------
-    if challenge:
+    if three:
+        checks += liveness.three_step(selfie, selfie_emb, img("liveness_move"), img("portrait"), challenge)
+    elif challenge:
         checks.append(liveness.active(frames, challenge, selfie_emb))
 
     checks.append(integrity.edited_check(media))

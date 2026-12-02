@@ -186,6 +186,7 @@ v = httpx.post(f"{BASE}/v1/verifications", headers=headers, json={
     <tr><td><code>external_ref</code></td><td>recommended</td><td>Your user id (max 200 chars).</td></tr>
     <tr><td><code>claimed</code></td><td>no</td><td>What the user typed: <code>full_name</code>, <code>document_number</code> (IC or the document's own number, dashes optional), <code>date_of_birth</code> (YYYY-MM-DD), <code>address</code>, <code>plate</code> (vehicle documents). Each is checked against the document.</td></tr>
     <tr><td><code>require_liveness</code></td><td>no</td><td>Default <span id="livDefault"></span>. Asks for the 3 head-turn frames (identity documents only).</td></tr>
+    <tr><td><code>liveness_mode</code></td><td>no</td><td><code>turns</code> (default) or <code>three_step</code>: a still selfie, one random move and a step-back portrait. See <a href="#liveness">Liveness capture</a>.</td></tr>
     <tr><td><code>consent</code></td><td>yes, for people</td><td><code>{version, accepted_at, text_sha256?}</code> of the consent notice the user accepted. PDPA requires explicit consent for biometrics.</td></tr>
     <tr><td><code>test</code></td><td>no</td><td><code>true</code> for test runs: never counted as duplicates, deleted after <span class="testHours"></span> hours.</td></tr>
   </tbody></table>
@@ -293,6 +294,21 @@ async function verifyEkycWebhook(secret: string, ts: string, raw: string, sig: s
     <li>Take the frames live, in your app: never let the user pick them from the gallery.</li>
   </ol>
   <p class="mute">Turns must be clear and in opposite directions (mirrored front cameras are fine). Every frame must be the same person as the selfie.</p>
+
+  <h3>Three-step liveness (<code>"liveness_mode": "three_step"</code>)</h3>
+  <p><code>liveness_challenge</code> is then <code>["still", "&lt;move&gt;", "portrait"]</code>, where the move is one of <code>up</code>, <code>down</code>, <code>left</code>, <code>right</code>, picked by the server. The hosted page runs it for you; in your own screens:</p>
+  <ol class="steps">
+    <li><b>Still:</b> face in an oval, looking straight at the camera. Upload as <code>selfie</code>: this is the photo matched against the ID.</li>
+    <li><b>The move:</b> ask for the one move given ("Tilt your head up", …) and upload that frame as <code>liveness_move</code>.</li>
+    <li><b>Step back:</b> phone further away, face and shoulders in the frame. Upload as <code>portrait</code>.</li>
+  </ol>
+  <p>Each of these uploads answers with <code>check: {ok, hint}</code> at once (<code>liveness_no_face</code>, <code>still_not_frontal</code>, <code>move_not_seen</code>, <code>portrait_too_close</code>, <code>portrait_not_centred</code>, <code>portrait_no_room_below</code>, <code>portrait_face_too_small</code>, <code>portrait_not_frontal</code>), so you can ask for a retake before submitting. The decision is made on submit: the <code>liveness</code> check passes when the move was seen, the person stepped back and all three photos are the same person; a move that was not seen goes to a person (<code>liveness_challenge_failed</code>). The <code>portrait</code> check says whether the step-back photo is good as a profile picture (<code>pass</code>, or <code>skipped</code> with why); download it with <code>GET /v1/verifications/{id}/media/portrait</code>.</p>
+  <p class="mute">Left and right are checked as a clear turn to either side (front cameras may mirror); up and down by direction. Blink is not offered: it cannot be told reliably from still photos.</p>
+
+  <h3>Selfie check, no document (<code>"document_type": "selfie"</code>)</h3>
+  <p>For a profile photo or a driver going online: the three steps above with no ID. <code>external_ref</code> is required. The selfie is matched against the face from that user's latest approved <i>identity</i> verification (<code>face_match</code>, <code>id_photo: "enrolled"</code>); with none on file, <code>face_match</code> is <code>skipped</code> (<code>no_enrolled_face</code>) and an approval means "a live person" only (<code>auto_approval.confirmed_by</code> is <code>enrolled_face</code> or <code>liveness_only</code>; <code>extracted.enrolled</code> says which). A selfie check never becomes the enrolled face itself. The hosted link works for it too: the page skips the document steps.</p>
+  <pre><code>curl -s BASE/v1/verifications -H "X-API-Key: $EKYC_KEY" -H "Content-Type: application/json" \
+  -d '{"document_type": "selfie", "external_ref": "driver-1042"}'</code></pre>
 </section>
 
 <section id="fields">

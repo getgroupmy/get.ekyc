@@ -55,12 +55,18 @@ def create(body: CreateVerification, request: Request, client: ApiClient = Depen
                                      "birth and place-of-birth code (dashes optional)")
     live = s.liveness_default if body.require_liveness is None else body.require_liveness
     from ..pipeline.catalog import TYPES
-    if body.document_type != "auto" and not TYPES[body.document_type].needs_selfie:
+    selfie_only = body.document_type == "selfie"
+    if selfie_only:
+        if not body.external_ref:
+            raise HTTPException(422, "a selfie check needs external_ref (whose face it is)")
+        live = True  # a selfie check IS the liveness check
+    elif body.document_type != "auto" and not TYPES[body.document_type].needs_selfie:
         live = False  # vehicle documents, medical reports, visas: no person to check
+    mode = body.liveness_mode or (liveness.THREE_STEP if selfie_only else "turns")
     v = Verification(
         id="ver_" + secrets.token_hex(12), client_id=client.id, external_ref=body.external_ref,
         document_type=body.document_type, country=body.country.upper() if body.country else None,
-        require_liveness=live, liveness_challenge=liveness.new_challenge() if live else None,
+        require_liveness=live, liveness_challenge=liveness.new_challenge(mode) if live else None,
         claimed=body.claimed.model_dump(mode="json", exclude_none=True) if body.claimed else None,
         is_test=body.test,
         consent=body.consent.model_dump(mode="json") if body.consent else None,
@@ -167,8 +173,19 @@ async def store_media(db: Session, v: Verification, kind: str, file: UploadFile)
     v.media.append(Media(id=mid, kind=kind, path=storage.save(v.id, mid, data), sha256=crypto.sha256_hex(data),
                            phash=integrity.phash(data)))
     db.flush()
-    return {"kind": kind, "media_id": mid, "quality": images.quality(img),
-            "uploaded_media": sorted(m.kind for m in v.media)}
+    out = {"kind": kind, "media_id": mid, "quality": images.quality(img),
+           "uploaded_media": sorted(m.kind for m in v.media)}
+    # three-step liveness: say at once when the move or the portrait will not do
+    if v.require_liveness and kind in ("selfie", "liveness_move", "portrait"):
+        ref = next((m for m in v.media if m.kind == "selfie"), None) if kind != "selfie" else None
+        try:
+            hint = liveness.precheck(kind, img, images.decode(storage.load(ref.path, ref.id)) if ref else None,
+                                     v.liveness_challenge or [])
+        except Exception:  # noqa: BLE001 - a convenience; the decision is made on submit
+            hint = None
+        if hint:
+            out["check"] = hint
+    return out
 
 
 @router.get("/{vid}/media/{kind}")
@@ -241,11 +258,7 @@ async def reauthenticate(external_ref: str = Form(...), selfie: UploadFile = Fil
 
     from ..pipeline import face as facelib
     s = get_settings()
-    v = db.scalars(select(Verification).where(Verification.client_id == client.id,
-                                              Verification.external_ref == external_ref,
-                                              Verification.status == "approved",
-                                              Verification.face_embedding.is_not(None))
-                   .order_by(Verification.completed_at.desc()).limit(1)).first()
+    v = service.enrolled_verification(db, client.id, external_ref)
     if v is None:
         raise HTTPException(404, "no approved verification with a face for this external_ref")
     limit = s.max_upload_mb * 1024 * 1024

@@ -35,15 +35,22 @@ def _engine_version() -> str | None:
 
 def required_media(v: Verification) -> list[str]:
     from .pipeline.catalog import TYPES
+    from .pipeline import liveness
     meta = TYPES.get(v.document_type)
+    selfie_only = v.document_type == "selfie"
     # auto: the selfie is optional when uploading; identity documents without one go to review
-    kinds = ["document_front"] + (["selfie"] if meta and meta.needs_selfie else [])
-    if v.require_liveness and v.liveness_challenge:
+    kinds = ([] if selfie_only else ["document_front"]) + (["selfie"] if selfie_only or (meta and meta.needs_selfie) else [])
+    if v.require_liveness and liveness.is_three_step(v.liveness_challenge):
+        # still selfie + the one move + the step-back portrait
+        kinds += [k for k in ("selfie", "liveness_move", "portrait") if k not in kinds]
+    elif v.require_liveness and v.liveness_challenge:
         kinds += [f"liveness_{i + 1}" for i in range(len(v.liveness_challenge))]
     return kinds
 
 
 def allowed_media(v: Verification) -> list[str]:
+    if v.document_type == "selfie":
+        return required_media(v)
     extra = ["document_back"] + ([] if "selfie" in required_media(v) else ["selfie"])
     return required_media(v) + extra
 
@@ -170,6 +177,24 @@ def _duplicates(db: Session, v: Verification, embedding: np.ndarray | None, doc_
     return check("duplicate", PASS)
 
 
+def enrolled_verification(db: Session, client_id: str, external_ref: str | None) -> Verification | None:
+    """The person's latest approved IDENTITY verification with a face. A
+    selfie-only check never enrols anyone: it has no document behind it."""
+    if not external_ref:
+        return None
+    return db.scalars(select(Verification).where(Verification.client_id == client_id,
+                                                 Verification.external_ref == external_ref,
+                                                 Verification.status == "approved",
+                                                 Verification.document_type != "selfie",
+                                                 Verification.face_embedding.is_not(None))
+                      .order_by(Verification.completed_at.desc()).limit(1)).first()
+
+
+def enrolled_face(db: Session, client_id: str, external_ref: str | None) -> np.ndarray | None:
+    v = enrolled_verification(db, client_id, external_ref)
+    return np.frombuffer(v.face_embedding, dtype=np.float32).copy() if v is not None else None
+
+
 def process(verification_id: str) -> None:
     with _process_lock:
         try:
@@ -184,7 +209,8 @@ def _process(verification_id: str) -> None:
         if v is None or v.status != "processing":
             return
         media = {m.kind: storage.load(m.path, m.id) for m in v.media}
-        args = (v.document_type, v.country, v.claimed, v.liveness_challenge if v.require_liveness else None)
+        enrolled = enrolled_face(db, v.client_id, v.external_ref) if v.document_type == "selfie" else None
+        args = (v.document_type, v.country, v.claimed, v.liveness_challenge if v.require_liveness else None, enrolled)
 
     error = None
     outcome = None

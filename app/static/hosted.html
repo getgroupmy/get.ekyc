@@ -32,6 +32,7 @@
   .frame video { transform:scaleX(-1); }
   .frame.docview { aspect-ratio:4/3; } .frame.docview video { transform:none; }
   .cardguide { position:absolute; left:7%; right:7%; top:50%; transform:translateY(-50%); aspect-ratio:1.586; border:3px solid rgba(255,255,255,.9); border-radius:14px; box-shadow:0 0 0 999px rgba(0,0,0,.35); }
+  .oval.far { inset:8% 32% 52%; transition:inset .4s; }
   .oval { position:absolute; inset:12% 18% 18%; border:3px solid rgba(255,255,255,.85); border-radius:50%; box-shadow:0 0 0 999px rgba(0,0,0,.35); }
   .cue { position:absolute; left:0; right:0; bottom:10px; text-align:center; color:#fff; font-weight:700; font-size:20px; text-shadow:0 1px 3px #000; }
   .count { position:absolute; top:10px; right:14px; color:#fff; font-size:34px; font-weight:800; text-shadow:0 1px 3px #000; }
@@ -85,6 +86,14 @@ const T = {
     hold: "Hold still…", selfieCue: "Look straight at the camera",
     photoOf: "Photo {n} of {m}: {cue}", send: "Send", sending: "Sending…", error: "Something went wrong: {e}", tryAgain: "Try again",
     test: "TEST", left_short: "left", right_short: "right",
+    still: "Look straight at the camera and hold still", up: "Tilt your head up", down: "Tilt your head down",
+    portrait: "Hold the phone further away: face and shoulders in the frame",
+    selfieOnlyMsg: "{c} needs to check it is really you. It takes less than a minute.",
+    liveRetry: "That did not come out right: {e}. Let's try once more.", liveAnyway: "Continue anyway",
+    move_not_seen: "we could not see the head move", still_not_frontal: "you were not looking straight at the camera in the first photo", liveness_no_face: "your face was not in the picture",
+    portrait_too_close: "the phone was too close for the last photo", portrait_not_centred: "your face was not in the middle",
+    portrait_no_room_below: "your shoulders were not in the picture", portrait_face_too_small: "you were too far away",
+    portrait_not_frontal: "you were not facing the camera in the last photo",
     chip: "Read the chip", chipMsg: "Your {d} has a chip. Take off the phone case, place the phone flat on the passport's photo page or back cover, and hold still for a few seconds.",
     chipStart: "Read the chip", chipSkip: "Skip", chipReading: "Reading the chip… keep still", chipOk: "✓ Chip read",
     chipFail: "The chip could not be read: {e}. Try again, moving the phone slowly over the cover, or skip.",
@@ -111,6 +120,14 @@ const T = {
     hold: "Jangan bergerak…", selfieCue: "Pandang tepat ke kamera",
     photoOf: "Gambar {n} daripada {m}: {cue}", send: "Hantar", sending: "Menghantar…", error: "Ralat: {e}", tryAgain: "Cuba lagi",
     test: "UJIAN", left_short: "kiri", right_short: "kanan",
+    still: "Pandang tepat ke kamera dan jangan bergerak", up: "Dongakkan kepala ke atas", down: "Tundukkan kepala ke bawah",
+    portrait: "Jauhkan telefon: wajah dan bahu dalam bingkai",
+    selfieOnlyMsg: "{c} perlu memastikan ini benar-benar anda. Ia mengambil masa kurang dari seminit.",
+    liveRetry: "Gambar tadi tidak menjadi: {e}. Mari cuba sekali lagi.", liveAnyway: "Teruskan juga",
+    move_not_seen: "pergerakan kepala tidak kelihatan", still_not_frontal: "anda tidak memandang tepat ke kamera pada gambar pertama", liveness_no_face: "wajah anda tiada dalam gambar",
+    portrait_too_close: "telefon terlalu dekat untuk gambar terakhir", portrait_not_centred: "wajah anda tidak di tengah",
+    portrait_no_room_below: "bahu anda tiada dalam gambar", portrait_face_too_small: "anda terlalu jauh",
+    portrait_not_frontal: "anda tidak menghadap kamera pada gambar terakhir",
     chip: "Baca cip", chipMsg: "{d} anda mempunyai cip. Tanggalkan sarung telefon, letakkan telefon rata pada halaman foto atau kulit belakang pasport, dan jangan bergerak beberapa saat.",
     chipStart: "Baca cip", chipSkip: "Langkau", chipReading: "Membaca cip… jangan bergerak", chipOk: "✓ Cip dibaca",
     chipFail: "Cip tidak dapat dibaca: {e}. Cuba lagi, gerakkan telefon perlahan di atas kulit pasport, atau langkau.",
@@ -142,7 +159,7 @@ async function call(path, opts = {}) {
   if (!r.ok) { const d = body.detail; const err = new Error(typeof d === "string" ? d : d?.message || r.statusText); err.status = r.status; throw err; }
   return body;
 }
-function show(...kids) { $("view").replaceChildren(...kids); window.scrollTo(0, 0); }
+function show(...kids) { $("view").replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false)); window.scrollTo(0, 0); }
 function progress(n) { $("steps").replaceChildren(...[1, 2, 3, 4].map(i => h("i", { class: i <= n ? "on" : "" }))); }
 // Inside an app's WebView (GET eKYC SDK or your own): tell the app instead of navigating away.
 const bridge = msg => {
@@ -212,8 +229,8 @@ function welcome() {
   render = () => {
     const go = h("button", { class: "btn", onclick: start }, t("start"));
     go.disabled = !agreed;
-    show(h("h1", {}, t("welcome")), h("p", {}, t("welcomeMsg", { c: S.client || "This app" })),
-      h("p", { class: "mute" }, t("need")), h("ul", { class: "tips" }, h("li", {}, S.document_name || t("needDoc")),
+    show(h("h1", {}, t("welcome")), h("p", {}, t(S.selfie_only ? "selfieOnlyMsg" : "welcomeMsg", { c: S.client || "This app" })),
+      h("p", { class: "mute" }, t("need")), h("ul", { class: "tips" }, S.selfie_only ? null : h("li", {}, S.document_name || t("needDoc")),
         S.needs_selfie === false ? null : h("li", {}, t("needFace"))),
       S.consent_needed ? h("div", { class: "consent" }, S.consent_text[lang] || S.consent_text.en) : null,
       S.consent_needed ? h("label", { class: "check" }, h("input", { type: "checkbox", ...(agreed ? { checked: "" } : {}),
@@ -226,7 +243,7 @@ function welcome() {
       if (S.consent_needed) await call("/consent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accepted: true, lang }) });
       S.consent_needed = false;
       track("consent");
-      side("document_front");
+      S.selfie_only ? face() : side("document_front");
     } catch (e) { fail(e, welcome); }
   }
 }
@@ -338,7 +355,11 @@ async function liveDoc(kind) {
 }
 function face() {
   progress(3);
-  const cues = ["selfie", ...(S.liveness_challenge || [])];
+  const three = S.liveness_mode === "three_step";
+  // three-step: the still selfie, the one move the server picked, the step-back portrait
+  const cues = three ? ["selfie", S.liveness_challenge[1], "portrait"] : ["selfie", ...(S.liveness_challenge || [])];
+  const kindOf = (c, i) => c === "selfie" ? "selfie" : three ? (c === "portrait" ? "portrait" : "liveness_move") : "liveness_" + i;
+  let tries = 0;
   render = () => show(h("h1", {}, t("selfie")), h("p", { class: "mute" }, t("selfieMsg")),
     h("ul", { class: "tips" }, ...[...new Set(cues.map(c => t(c === "selfie" ? "selfieCue" : c)))].map(x => h("li", {}, x))),
     h("div", { class: "spacer" }), h("button", { class: "btn", onclick: live }, t("openCam")));
@@ -352,14 +373,16 @@ function face() {
     const video = h("video", { autoplay: "", playsinline: "", muted: "" }); video.muted = true; video.srcObject = stream;
     const cue = h("div", { class: "cue" }), count = h("div", { class: "count" });
     render = () => {};
-    show(h("div", { class: "frame" }, video, h("div", { class: "oval" }), cue, count));
+    const oval = h("div", { class: "oval" });
+    show(h("div", { class: "frame" }, video, oval, cue, count));
     await video.play().catch(() => {});
     await new Promise(r => setTimeout(r, 600));
     const shots = [];
     try {
       for (const c of cues) {
-        cue.textContent = t(c === "selfie" ? "selfieCue" : c);
-        for (let n = 3; n > 0; n--) { count.textContent = n; await new Promise(r => setTimeout(r, 900)); }
+        cue.textContent = t(c === "selfie" ? (three ? "still" : "selfieCue") : c);
+        oval.classList.toggle("far", c === "portrait");
+        for (let n = c === "portrait" ? 5 : 3; n > 0; n--) { count.textContent = n; await new Promise(r => setTimeout(r, 900)); }
         count.textContent = "📸";
         shots.push(await frame(video));
         await new Promise(r => setTimeout(r, 300));
@@ -393,8 +416,20 @@ function face() {
     render = () => show(h("div", { class: "spin" }), h("p", { class: "mute", style: "text-align:center" }, t("uploading")));
     render();
     try {
-      for (let i = 0; i < cues.length; i++) await put(cues[i] === "selfie" ? "selfie" : "liveness_" + i, shots[i]);
+      let hint = null;
+      for (let i = 0; i < cues.length; i++) {
+        const r = await put(kindOf(cues[i], i), shots[i]);
+        if (r.check && !r.check.ok && !hint) hint = r.check.hint || "move_not_seen";
+      }
       track("face_uploaded", cues.length);
+      // the move or the portrait did not come out: one more go, then let it through for a person to check
+      if (hint && ++tries <= 2) {
+        track("liveness_retry", hint);
+        render = () => show(h("h1", {}, t("selfie")), h("div", { class: "note warn" }, t("liveRetry", { e: t(hint) })),
+          h("div", { class: "spacer" }), h("button", { class: "btn", onclick: live }, t("tryAgain")),
+          tries >= 2 ? h("button", { class: "btn alt", onclick: submit }, t("liveAnyway")) : null);
+        return render();
+      }
       submit();
     } catch (e) { track("face_upload_failed", e.message); fail(e, face); }
   }
@@ -405,7 +440,7 @@ async function submit() {
   render();
   track("submit");
   try { await call("/submit", { method: "POST" }); }
-  catch (e) { if (e.status !== 409) return fail(e, () => side("document_front")); }
+  catch (e) { if (e.status !== 409) return fail(e, () => S.selfie_only ? face() : side("document_front")); }
   const until = Date.now() + 60000;
   while (Date.now() < until) {
     await new Promise(r => setTimeout(r, 2000));

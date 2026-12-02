@@ -43,6 +43,23 @@ class Face:
         return float((nx - (ex1 + ex2) / 2) / eye_dist)
 
 
+    @property
+    def pitch(self) -> float:
+        """Where the nose tip sits between the eye line (0) and the mouth line (1),
+        along the face's own axis (so a tilted head does not matter). About 0.55
+        looking at the camera; lower with the chin up, higher with the chin down.
+        Compared with the same person's straight-on photo, never on its own."""
+        r = self.raw
+        eye = np.array([(r[4] + r[6]) / 2, (r[5] + r[7]) / 2], dtype=float)
+        mouth = np.array([(r[10] + r[12]) / 2, (r[11] + r[13]) / 2], dtype=float)
+        axis = mouth - eye
+        return float(np.dot(np.array([r[8], r[9]], dtype=float) - eye, axis) / (float(np.dot(axis, axis)) or 1.0))
+
+    @property
+    def width_ratio(self) -> float:
+        return float(self.raw[2]) / float(self.img_w)
+
+
 def models_available() -> bool:
     d = get_settings().models_dir
     return (d / "yunet.onnx").exists() and (d / "sface.onnx").exists()

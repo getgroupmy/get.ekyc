@@ -1,0 +1,220 @@
+"""Three-step liveness: a still selfie, one random move, a step-back portrait;
+and the selfie-only check (no document) against the enrolled face."""
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from tests import synth
+from tests.conftest import ADMIN
+from tests.test_api import BASE
+
+
+def _face(yaw=0.0, pitch=0.55, w=300, cx=0.5, top=0.2, img=(1000, 1000)):
+    """A YuNet row with landmarks giving this yaw and pitch."""
+    iw, ih = img
+    x, y = cx * iw - w / 2, top * ih
+    eye_y, mouth_y, ex1, ex2 = y + 0.35 * w, y + 0.85 * w, x + 0.3 * w, x + 0.7 * w
+    nose = ((ex1 + ex2) / 2 + yaw * (ex2 - ex1), eye_y + pitch * (mouth_y - eye_y))
+    raw = np.array([x, y, w, w * 1.2, ex1, eye_y, ex2, eye_y, *nose, ex1 + 10, mouth_y, ex2 - 10, mouth_y, 0.99], np.float32)
+    from app.pipeline.face import Face
+    return Face(raw, iw, ih)
+
+
+def test_pose_from_landmarks_and_3d_geometry():
+    f = _face(yaw=0.25, pitch=0.5)
+    assert f.yaw == pytest.approx(0.25, abs=1e-3) and f.pitch == pytest.approx(0.5, abs=1e-3)
+    # a simple 3-D head (eyes, nose tip sticking out, mouth), chin up / down by 15 degrees
+    def pitch_at(deg):
+        t = np.radians(deg)
+        pts = {"e1": (-32, 0, 0), "e2": (32, 0, 0), "n": (0, 35, 25), "m1": (-22, 65, 5), "m2": (22, 65, 5)}
+        p = {k: (x + 500, y * np.cos(t) - z * np.sin(t) + 400) for k, (x, y, z) in pts.items()}
+        raw = np.array([400, 300, 200, 240, *p["e1"], *p["e2"], *p["n"], *p["m1"], *p["m2"], 0.99], np.float32)
+        from app.pipeline.face import Face
+        return Face(raw, 1000, 1000).pitch
+    assert pitch_at(15) < pitch_at(0) - 0.07 and pitch_at(-15) > pitch_at(0) + 0.07  # chin up lowers it
+
+
+@pytest.mark.parametrize("move,moved,seen", [
+    ("up", dict(pitch=0.45), True), ("up", dict(pitch=0.62), False), ("up", dict(pitch=0.53), False),
+    ("down", dict(pitch=0.65), True), ("down", dict(pitch=0.45), False),
+    ("left", dict(yaw=0.25), True), ("left", dict(yaw=-0.25), True),  # mirrored cameras: either side
+    ("right", dict(yaw=0.05), False), ("right", dict(pitch=0.4), False),
+])
+def test_move_seen(move, moved, seen):
+    from app.pipeline import liveness
+    assert liveness.move_seen(move, _face(), _face(**moved))[0] is seen
+
+
+@pytest.mark.parametrize("far,problem", [
+    (dict(w=180, top=0.15), None),
+    (dict(w=280, top=0.15), "portrait_too_close"),
+    (dict(w=60, top=0.15), "portrait_face_too_small"),
+    (dict(w=180, top=0.15, cx=0.8), "portrait_not_centred"),
+    (dict(w=180, top=0.6), "portrait_no_room_below"),
+    (dict(w=180, top=0.15, yaw=0.3), "portrait_not_frontal"),
+])
+def test_portrait_framing(far, problem):
+    from app.pipeline import liveness
+    assert liveness.portrait_problem(_face(), _face(**far)) == problem
+
+
+def test_the_challenge_is_one_random_move():
+    from app.pipeline import liveness
+    seen = {tuple(liveness.new_challenge("three_step")) for _ in range(200)}
+    assert {c[1] for c in seen} == set(liveness.MOVES) and all(c[0] == "still" and c[2] == "portrait" for c in seen)
+    assert liveness.is_three_step(["still", "up", "portrait"]) and not liveness.is_three_step(liveness.new_challenge())
+
+
+def _far(img: np.ndarray) -> bytes:
+    """The same person, further away: the selfie small, in the upper middle of a wider frame."""
+    h, w = img.shape[:2]
+    canvas = np.full((h, w, 3), (200, 205, 210), np.uint8)
+    small = cv2.resize(img, (w // 2, h // 2))
+    canvas[h // 12:h // 12 + h // 2, w // 4:w // 4 + w // 2] = small
+    return synth.jpeg(canvas)
+
+
+@pytest.fixture(autouse=True)
+def _no_leftover_faces(client):
+    """Other tests leave the same (astronaut) face and photos on file under other
+    users, which rightly read as a duplicate face or a reused image; start each test here without them."""
+    from sqlalchemy import update
+
+    from app.db import Media, Verification, session_scope
+    with session_scope() as db:
+        db.execute(update(Verification).values(face_embedding=None))
+        db.execute(update(Media).values(phash=None))  # nor the same test photos, as "reused images"
+    yield
+
+
+@pytest.fixture
+def moves_ok(monkeypatch):
+    """The synthetic 'move' frame is the still selfie again: say the move was seen."""
+    from app.pipeline import liveness
+    real = liveness.move_seen
+    state = SimpleNamespace(seen=True)
+    monkeypatch.setattr(liveness, "move_seen", lambda move, a, b: (state.seen, real(move, a, b)[1]))
+    return state
+
+
+def _put(client, key, vid, kind, data):
+    r = client.put(f"{BASE}/{vid}/media/{kind}", files={"file": ("x.jpg", data, "image/jpeg")}, headers=key)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_passport_with_three_step_liveness_is_approved(client, api_key, need_models, moves_ok):
+    selfie = synth.selfie()
+    v = client.post(BASE, json={"document_type": "passport", "country": "UTO", "liveness_mode": "three_step",
+                                "external_ref": "three-1"}, headers=api_key).json()
+    assert v["liveness_mode"] == "three_step" and v["liveness_challenge"][0] == "still"
+    assert v["required_media"] == ["document_front", "selfie", "liveness_move", "portrait"]
+    vid = v["id"]
+    try:
+        _put(client, api_key, vid, "document_front", synth.passport_image(synth.td3_lines(number="T12345678"), synth.face_bgr()))
+        assert _put(client, api_key, vid, "selfie", synth.jpeg(np.full((660, 640, 3), 90, np.uint8)))["check"] == {
+            "ok": False, "hint": "liveness_no_face"}  # told at once, before the other steps
+        assert _put(client, api_key, vid, "selfie", synth.jpeg(selfie))["check"]["ok"] is True
+        assert _put(client, api_key, vid, "liveness_move", synth.jpeg(selfie))["check"] == {"ok": True, "hint": None}
+        close = _put(client, api_key, vid, "portrait", synth.jpeg(selfie))
+        assert close["check"] == {"ok": False, "hint": "portrait_too_close"}  # told at once
+        assert _put(client, api_key, vid, "portrait", _far(selfie))["check"]["ok"] is True
+        assert client.post(f"{BASE}/{vid}/submit", headers=api_key).status_code == 202
+        out = client.get(f"{BASE}/{vid}", headers=api_key).json()
+        c = {x["name"]: x for x in out["result"]["checks"]}
+        assert c["liveness"]["status"] == "pass" and c["liveness"]["detail"]["mode"] == "three_step", c["liveness"]
+        assert c["portrait"]["status"] == "pass" and c["auto_approval"]["status"] == "pass"
+        assert out["status"] == "approved", out["reasons"]
+        # the step-back photo is there to use as the profile picture
+        r = client.get(f"{BASE}/{vid}/media/portrait", headers=api_key)
+        assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+
+        # --- the same person later: a selfie-only check against the enrolled face
+        s = client.post(BASE, json={"document_type": "selfie", "external_ref": "three-1"}, headers=api_key).json()
+        assert s["required_media"] == ["selfie", "liveness_move", "portrait"] and s["liveness_mode"] == "three_step"
+        for kind, data in (("selfie", synth.jpeg(synth.selfie(3))), ("liveness_move", synth.jpeg(selfie)),
+                           ("portrait", _far(selfie))):
+            _put(client, api_key, s["id"], kind, data)
+        assert client.put(f"{BASE}/{s['id']}/media/document_front", files={"file": ("x.jpg", synth.jpeg(selfie), "image/jpeg")},
+                          headers=api_key).status_code == 422
+        client.post(f"{BASE}/{s['id']}/submit", headers=api_key)
+        so = client.get(f"{BASE}/{s['id']}", headers=api_key).json()
+        sc = {x["name"]: x for x in so["result"]["checks"]}
+        assert sc["face_match"]["status"] == "pass" and sc["face_match"]["detail"]["id_photo"] == "enrolled"
+        assert so["status"] == "approved" and sc["auto_approval"]["detail"]["confirmed_by"] == "enrolled_face"
+        assert so["result"]["extracted"] == {"document_type": "selfie", "document_category": "selfie", "enrolled": True}
+        # a selfie check never becomes the enrolled face itself
+        from app import service
+        from app.db import session_scope
+        with session_scope() as db:
+            from app.db import ApiClient, Verification
+            cid = db.get(Verification, vid).client_id
+            assert service.enrolled_verification(db, cid, "three-1").id == vid
+        client.delete(f"{BASE}/{s['id']}", headers=api_key)
+    finally:
+        client.delete(f"{BASE}/{vid}", headers=api_key)
+
+
+def test_move_not_made_goes_to_a_person_and_other_face_is_rejected(client, api_key, need_models, moves_ok):
+    selfie = synth.selfie()
+    moves_ok.seen = False
+    s = client.post(BASE, json={"document_type": "selfie", "external_ref": "nobody-yet"}, headers=api_key).json()
+    _put(client, api_key, s["id"], "selfie", synth.jpeg(selfie))
+    assert _put(client, api_key, s["id"], "liveness_move", synth.jpeg(selfie))["check"] == {"ok": False, "hint": "move_not_seen"}
+    _put(client, api_key, s["id"], "portrait", _far(selfie))
+    client.post(f"{BASE}/{s['id']}/submit", headers=api_key)
+    out = client.get(f"{BASE}/{s['id']}", headers=api_key).json()
+    c = {x["name"]: x for x in out["result"]["checks"]}
+    assert out["status"] == "review" and "liveness_challenge_failed" in out["reasons"]
+    assert c["face_match"]["code"] == "no_enrolled_face" and c["liveness"]["detail"]["step"] == "move"
+    client.delete(f"{BASE}/{s['id']}", headers=api_key)
+
+    # no face in the step-back photo: rejected
+    moves_ok.seen = True
+    s = client.post(BASE, json={"document_type": "selfie", "external_ref": "nobody-yet"}, headers=api_key).json()
+    _put(client, api_key, s["id"], "selfie", synth.jpeg(selfie))
+    _put(client, api_key, s["id"], "liveness_move", synth.jpeg(selfie))
+    blank = _put(client, api_key, s["id"], "portrait", synth.jpeg(np.full((660, 640, 3), 128, np.uint8)))
+    assert blank["check"] == {"ok": False, "hint": "liveness_no_face"}
+    client.post(f"{BASE}/{s['id']}/submit", headers=api_key)
+    out = client.get(f"{BASE}/{s['id']}", headers=api_key).json()
+    assert out["status"] == "rejected" and out["reasons"] == ["liveness_no_face"]
+    client.delete(f"{BASE}/{s['id']}", headers=api_key)
+
+
+def test_liveness_only_approval_and_rules(client, api_key, need_models, moves_ok):
+    selfie = synth.selfie()
+    assert client.post(BASE, json={"document_type": "selfie"}, headers=api_key).status_code == 422  # whose face?
+    s = client.post(BASE, json={"document_type": "selfie", "external_ref": "new-person"}, headers=api_key).json()
+    for kind, data in (("selfie", synth.jpeg(selfie)), ("liveness_move", synth.jpeg(selfie)), ("portrait", _far(selfie))):
+        _put(client, api_key, s["id"], kind, data)
+    client.post(f"{BASE}/{s['id']}/submit", headers=api_key)
+    out = client.get(f"{BASE}/{s['id']}", headers=api_key).json()
+    c = {x["name"]: x for x in out["result"]["checks"]}
+    assert out["status"] == "approved" and c["auto_approval"]["detail"]["confirmed_by"] == "liveness_only"
+    assert out["result"]["extracted"]["enrolled"] is False
+    # ...and it enrols nobody: reauth still has no verified identity for them
+    r = client.post(f"{BASE}/reauth", data={"external_ref": "new-person"},
+                    files={"selfie": ("s.jpg", synth.jpeg(selfie), "image/jpeg")}, headers=api_key)
+    assert r.status_code == 404
+    client.delete(f"{BASE}/{s['id']}", headers=api_key)
+
+
+def test_hosted_page_runs_selfie_only(client, api_key, need_models, moves_ok):
+    selfie = synth.selfie()
+    v = client.post(BASE, json={"document_type": "selfie", "external_ref": "hosted-selfie", "test": True},
+                    headers=api_key).json()
+    t = v["hosted_url"].rsplit("/", 1)[-1]
+    info = client.get(f"/v1/hosted/{t}").json()
+    assert info["selfie_only"] and info["liveness_mode"] == "three_step" and info["needs_selfie"] is True
+    client.post(f"/v1/hosted/{t}/consent", json={"accepted": True})
+    put = lambda kind, data: client.put(f"/v1/hosted/{t}/media/{kind}", files={"file": ("x.jpg", data, "image/jpeg")}).json()  # noqa: E731
+    put("selfie", synth.jpeg(selfie))
+    put("liveness_move", synth.jpeg(selfie))
+    assert put("portrait", synth.jpeg(selfie))["check"]["hint"] == "portrait_too_close"
+    assert put("portrait", _far(selfie))["check"]["ok"] is True
+    assert client.post(f"/v1/hosted/{t}/submit").status_code == 202
+    assert client.get(f"/v1/hosted/{t}/status").json()["state"] == "approved"
+    client.delete(f"/admin/api/verifications/{v['id']}", headers=ADMIN)

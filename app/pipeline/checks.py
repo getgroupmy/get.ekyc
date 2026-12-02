@@ -33,9 +33,19 @@ def auto_approval(checks: list[dict], extracted: dict) -> dict:
     source, kind = extracted.get("source"), extracted.get("document_type")
     missing = []
     chip = by.get("chip", {}).get("status") == PASS  # passive authentication to a trusted CSCA
+    face = by.get("face_match", {})
+    if kind == "selfie":
+        # No document to confirm: a live person, matching the enrolled face when there is one.
+        if face.get("status") != PASS and face.get("code") != "no_enrolled_face":
+            missing.append("face_match")
+        if by.get("liveness", {}).get("status") != PASS:
+            missing.append("liveness")
+        if missing:
+            return check("auto_approval", REVIEW, "manual_approval_required", missing=missing)
+        return check("auto_approval", PASS, confirmed_by="enrolled_face" if face.get("status") == PASS else "liveness_only")
     if not chip and not (by.get("document_data", {}).get("status") == PASS and kind in CONFIRMABLE.get(source, ())):
         missing.append("document_confirmed")
-    if by.get("face_match", {}).get("status") != PASS:
+    if face.get("status") != PASS:
         missing.append("face_match")
     if by.get("liveness", {}).get("status") != PASS:
         missing.append("liveness")
