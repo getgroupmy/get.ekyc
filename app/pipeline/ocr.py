@@ -152,9 +152,11 @@ def _tess(img: np.ndarray, **kw) -> str:  # noqa: ANN003
         return ""
 
 
-def read_texts(img: np.ndarray) -> list[str]:
+def read_texts(img: np.ndarray, hint: dict | None = None, *, local_only: bool = False) -> list[str]:
     """Several OCR readings of a card or document page: PP-OCR on the photo,
-    then Tesseract once per cleanup pass."""
+    then Tesseract once per cleanup pass, then (unless local_only) one from the
+    other OCR system the owner connected, which is told what the document is
+    (`hint`: document_type, document_name, side) when that is known."""
     out = [t for t in (read_rapid(img),) if t]
     cache: dict[float, np.ndarray] = {}
     for threshold, thicken, psm in _CARD_PASSES:
@@ -164,11 +166,16 @@ def read_texts(img: np.ndarray) -> list[str]:
         out.append(_tess(m, lang="eng", config=f"--psm {psm}"))
     # one more reading from another OCR system, when the owner switched one on:
     # a further vote after the local ones, never instead of them
-    from . import external_ocr
-    extra = external_ocr.read(img)
-    if extra:
-        out.append(extra)
+    if not local_only:
+        extra = read_other_system(img, hint)
+        if extra:
+            out.append(extra)
     return out
+
+
+def read_other_system(img: np.ndarray, hint: dict | None = None) -> str:
+    from . import external_ocr
+    return external_ocr.read(img, hint)
 
 
 def read_fine_print(img: np.ndarray) -> list[str]:

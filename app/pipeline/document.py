@@ -160,6 +160,22 @@ def looks_like_document(texts: list[str], doc_face, img: np.ndarray) -> bool:  #
     return doc_face is not None and (len(words) >= 3 or any(len(w) >= 5 for w in words))
 
 
+def _ocr_hint(requested: str, texts: list[str]) -> dict:
+    """What to tell another OCR system about this document: the type asked for,
+    or what the local readings already show (never a guess)."""
+    doc_type = requested if requested != "auto" else catalog.by_wording(texts)
+    if doc_type is None:
+        flat = " ".join(texts).upper()
+        if "KAD PENGENALAN" in flat or _NRIC_ANY.search(flat):
+            doc_type = "national_id"
+        elif "<<" in flat or "PASSPORT" in flat or "PASPORT" in flat:
+            doc_type = "passport"
+    if doc_type is None:
+        return {}
+    meta = catalog.TYPES.get(doc_type)
+    return {"document_type": doc_type, "document_name": meta.name if meta else doc_type}
+
+
 def _turn_upright(img: np.ndarray) -> np.ndarray | None:
     """The image turned a quarter (either way) when that makes it recognisable."""
     import cv2
@@ -201,7 +217,7 @@ def analyze(front: np.ndarray, back: np.ndarray | None, document_type: str, coun
         _common_checks(res, {}, claimed, "", False, today, s)
         return res
 
-    side_texts = [ocr.read_texts(img) for img in sides]
+    side_texts = [ocr.read_texts(img, local_only=True) for img in sides]
     # A card photographed sideways: no face found to turn it upright and nothing
     # recognisable read. Try it turned a quarter each way.
     if document_type == "auto" and doc_face is None and not _recognisable(side_texts[0]):
@@ -209,7 +225,14 @@ def analyze(front: np.ndarray, back: np.ndarray | None, document_type: str, coun
         if turned is not None:
             front, doc_face = _find_portrait(turned)
             sides[0] = front
-            side_texts[0] = ocr.read_texts(front)
+            side_texts[0] = ocr.read_texts(front, local_only=True)
+    # The other OCR system (when one is connected) reads each side too, and is told what
+    # the document is, as far as the local readings show, so it need not work that out.
+    hint = _ocr_hint(document_type, [t for texts in side_texts for t in texts])
+    for i, img in enumerate(sides):
+        extra = ocr.read_other_system(img, {**hint, "side": "front" if i == 0 else "back"})
+        if extra:
+            side_texts[i].append(extra)
     all_texts = [t for texts in side_texts for t in texts]
     text = "\n".join(all_texts)
 

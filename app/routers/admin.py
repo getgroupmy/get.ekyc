@@ -583,6 +583,8 @@ class OcrSetting(BaseModel):
     image_field: str = Field(default="file", max_length=60)
     extra: dict = Field(default_factory=dict)
     text_path: str = Field(default="text", max_length=120)
+    type_field: str = Field(default="document_type", max_length=60)
+    name_field: str = Field(default="document_name", max_length=60)
 
 
 def _ocr_sample():  # noqa: ANN202
@@ -627,7 +629,7 @@ def ocr_test(ctx: Ctx = Depends(need("ocr.manage"))):
         raise HTTPException(409, "save the address first")
     t = time.perf_counter()
     try:
-        text = external_ocr.read_now(cfg, _ocr_sample())
+        text = external_ocr.read_now(cfg, _ocr_sample(), hint={"document_type": "test_page", "document_name": "Test page"})
     except external_ocr.OcrError as exc:
         return {"ok": False, "error": str(exc), "ms": round((time.perf_counter() - t) * 1000)}
     up = text.upper()

@@ -55,6 +55,10 @@ class Config:
     image_field: str = "file"  # the JSON key, or the form field's name
     extra: dict = field(default_factory=dict)  # other JSON keys / form fields to send
     text_path: str = "text"  # where the text is in the answer, e.g. "result.text" or "pages.0.text"
+    # What the document is, sent with each image so the other system need not work it out
+    # (when get.ekyc knows): the field names to send them under. Empty = do not send.
+    type_field: str = "document_type"  # e.g. "driving_licence", "national_id", "passport"
+    name_field: str = "document_name"  # e.g. "Driving licence"
 
 
 # --- providers -----------------------------------------------------------------------------
@@ -63,9 +67,11 @@ class GetOcr:
     name = "GET.ocr (your own OCR server)"
 
     @staticmethod
-    def read(cfg: Config, jpeg: bytes, client: httpx.Client) -> str:
+    def read(cfg: Config, jpeg: bytes, client: httpx.Client, hint: dict | None = None) -> str:
+        # GET.ocr's own "type" option means "read these fields with the model", a slower job, so the
+        # hint goes as document_type / document_name / side: ignored by GET.ocr until it reads them.
         r = client.post(cfg.url.rstrip("/") + "/v1/ocr", headers={"X-API-Key": cfg.key},
-                        json={"file": base64.b64encode(jpeg).decode(), "detail": "text"})
+                        json={"file": base64.b64encode(jpeg).decode(), "detail": "text", **_hint_fields(cfg, hint)})
         if r.status_code >= 300:
             raise OcrError(_why(r))
         text = r.json().get("text")
@@ -77,17 +83,32 @@ class HttpJson:
     name = "Another OCR system (HTTP + JSON)"
 
     @staticmethod
-    def read(cfg: Config, jpeg: bytes, client: httpx.Client) -> str:
+    def read(cfg: Config, jpeg: bytes, client: httpx.Client, hint: dict | None = None) -> str:
         headers = {cfg.key_header: cfg.key_prefix + cfg.key} if cfg.key and cfg.key_header else {}
+        more = {**cfg.extra, **_hint_fields(cfg, hint)}
         if cfg.image_as == "multipart":
-            r = client.post(cfg.url, headers=headers, data={k: str(v) for k, v in cfg.extra.items()},
+            r = client.post(cfg.url, headers=headers, data={k: str(v) for k, v in more.items()},
                             files={cfg.image_field: ("document.jpg", jpeg, "image/jpeg")})
         else:
             r = client.post(cfg.url, headers=headers,
-                            json={**cfg.extra, cfg.image_field: base64.b64encode(jpeg).decode()})
+                            json={**more, cfg.image_field: base64.b64encode(jpeg).decode()})
         if r.status_code >= 300:
             raise OcrError(_why(r))
         return pick_text(r.json(), cfg.text_path)
+
+
+def _hint_fields(cfg: Config, hint: dict | None) -> dict:
+    """The document's type and name under the configured field names, plus the side."""
+    if not hint:
+        return {}
+    out = {}
+    if cfg.type_field and hint.get("document_type"):
+        out[cfg.type_field] = hint["document_type"]
+    if cfg.name_field and hint.get("document_name"):
+        out[cfg.name_field] = hint["document_name"]
+    if out and hint.get("side"):
+        out["side"] = hint["side"]
+    return out
 
 
 PROVIDERS = {"getocr": GetOcr, "http_json": HttpJson}
@@ -194,12 +215,12 @@ def _jpeg(img: np.ndarray) -> bytes:
     return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
 
 
-def read_now(cfg: Config, img: np.ndarray, client: httpx.Client | None = None) -> str:
+def read_now(cfg: Config, img: np.ndarray, client: httpx.Client | None = None, hint: dict | None = None) -> str:
     """One reading from the configured system; raises OcrError when it fails."""
     own = client is None
     client = client or httpx.Client(timeout=cfg.timeout_s)
     try:
-        return PROVIDERS[cfg.provider].read(cfg, _jpeg(img), client).strip()
+        return PROVIDERS[cfg.provider].read(cfg, _jpeg(img), client, hint).strip()
     except (httpx.HTTPError, ValueError) as exc:
         raise OcrError(f"{type(exc).__name__}: {str(exc)[:160]}") from exc
     finally:
@@ -207,7 +228,7 @@ def read_now(cfg: Config, img: np.ndarray, client: httpx.Client | None = None) -
             client.close()
 
 
-def read(img: np.ndarray) -> str:
+def read(img: np.ndarray, hint: dict | None = None) -> str:
     """The extra reading for a check: '' when switched off, paused after a
     failure, or failing now. Never raises."""
     global _paused_until
@@ -215,7 +236,7 @@ def read(img: np.ndarray) -> str:
     if not cfg.enabled or not cfg.url or time.monotonic() < _paused_until:
         return ""
     try:
-        return read_now(cfg, img)
+        return read_now(cfg, img, hint=hint)
     except OcrError as exc:
         with _lock:
             _paused_until = time.monotonic() + PAUSE_AFTER_FAILURE_S

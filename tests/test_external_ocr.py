@@ -79,11 +79,11 @@ def test_it_adds_a_reading_and_a_failure_never_stops_a_check(xocr, monkeypatch):
 
     xocr.save(xocr.Config(enabled=True, provider="getocr", url="https://ocr.example", key="k"))
     calls = []
-    monkeypatch.setattr(xocr, "read_now", lambda cfg, img, client=None: calls.append(1) or "OTHER SYSTEM TEXT")
+    monkeypatch.setattr(xocr, "read_now", lambda cfg, img, client=None, hint=None: calls.append(1) or "OTHER SYSTEM TEXT")
     texts = ocr.read_texts(IMG)
     assert texts[:len(base)] == base and texts[-1] == "OTHER SYSTEM TEXT"  # local readings first, unchanged
 
-    def down(cfg, img, client=None):
+    def down(cfg, img, client=None, hint=None):
         calls.append(1)
         raise xocr.OcrError("ConnectTimeout")
     monkeypatch.setattr(xocr, "read_now", down)
@@ -103,10 +103,10 @@ def test_console_setting_owner_only(client, xocr, monkeypatch):
     client.put("/admin/api/ocr", json={"enabled": True, "provider": "getocr", "url": "https://ocr.example", "timeout_s": 5},
                headers=ADMIN)
     assert xocr.load().key == "ocr_k" and xocr.load().timeout_s == 5
-    monkeypatch.setattr(xocr, "read_now", lambda cfg, img, client=None: "GET EKYC TEST PAGE\nNAMA / NAME ALI BIN ABU\nNO. 900514-10-5231")
+    monkeypatch.setattr(xocr, "read_now", lambda cfg, img, client=None, hint=None: "GET EKYC TEST PAGE\nNAMA / NAME ALI BIN ABU\nNO. 900514-10-5231")
     t = client.post("/admin/api/ocr/test", headers=ADMIN).json()
     assert t["ok"] is True and "ALI BIN ABU" in t["text"]
-    monkeypatch.setattr(xocr, "read_now", lambda cfg, img, client=None: "something else")
+    monkeypatch.setattr(xocr, "read_now", lambda cfg, img, client=None, hint=None: "something else")
     assert client.post("/admin/api/ocr/test", headers=ADMIN).json()["ok"] is False
     assert client.put("/admin/api/ocr", json={"enabled": True, "url": "http://plain"}, headers=ADMIN).status_code == 422
 
@@ -117,3 +117,36 @@ def test_console_setting_owner_only(client, xocr, monkeypatch):
     finally:
         b.__exit__(None, None, None)
         client.delete("/admin/api/admins/ocr-admin", headers=ADMIN)
+
+
+def test_the_other_system_is_told_what_the_document_is(xocr, monkeypatch):
+    seen = {}
+
+    def handler(req):
+        seen["body"] = json.loads(req.content)
+        return httpx.Response(200, json={"text": "x"})
+    hint = {"document_type": "driving_licence", "document_name": "Driving licence", "side": "front"}
+    cfg = xocr.Config(enabled=True, provider="getocr", url="https://ocr.example", key="k")
+    xocr.read_now(cfg, IMG, _client(handler), hint)
+    b = seen["body"]
+    assert (b["document_type"], b["document_name"], b["side"]) == ("driving_licence", "Driving licence", "front")
+    assert "type" not in b and b["detail"] == "text"      # GET.ocr's own "type" would start its field extraction
+    xocr.read_now(cfg, IMG, _client(handler))              # nothing known: nothing sent
+    assert "document_type" not in seen["body"] and "side" not in seen["body"]
+    other = xocr.Config(enabled=True, provider="http_json", url="https://o.example/read", type_field="doc", name_field="")
+    xocr.read_now(other, IMG, _client(handler), hint)
+    assert seen["body"]["doc"] == "driving_licence" and "document_name" not in seen["body"] and seen["body"]["side"] == "front"
+
+    # from a real check: the type is worked out from the local readings first, then sent with each side
+    from tests import synth
+
+    from app.pipeline import document, images
+    got = []
+    xocr.save(xocr.Config(enabled=True, provider="getocr", url="https://ocr.example", key="k"))
+    monkeypatch.setattr(xocr, "read_now", lambda cfg, img, client=None, hint=None: got.append(hint) or "LESEN MEMANDU")
+    card = images.decode(synth.card_image(synth.face_bgr(), ["LESEN MEMANDU", "MALAYSIA", "ALI BIN ABU", "900514-10-5231"]))
+    document.analyze(card, None, "auto", None, {})
+    assert got == [{"document_type": "driving_licence", "document_name": "Driving licence", "side": "front"}]
+    got.clear()
+    document.analyze(card, card, "passport", None, {})    # the type the app asked for, each side
+    assert [(g["document_type"], g["side"]) for g in got] == [("passport", "front"), ("passport", "back")]
