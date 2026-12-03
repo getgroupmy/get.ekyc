@@ -134,5 +134,7 @@ def verification_out(v: Verification, required: list[str], *, admin: bool = Fals
         out["client"] = v.client.name
         out["claimed"] = v.claimed
         out["review_note"] = v.review_note
+        out["feedback"] = [{k: r.get(k) for k in ("id", "received_at", "reported_at", "source", "note", "fields")}
+                           for r in (v.feedback or [])]
         out["media"] = [{"id": m.id, "kind": m.kind} for m in sorted(v.media, key=lambda m: m.kind)]
     return out

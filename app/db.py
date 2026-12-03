@@ -101,6 +101,9 @@ class Verification(Base):
     allow_gallery: Mapped[bool | None] = mapped_column(Boolean)  # as resolved when created; None = yes
     back_button_seconds: Mapped[int | None] = mapped_column(Integer)  # as resolved when created; None = 10
     theme: Mapped[str | None] = mapped_column(String(10))  # hosted page: light | dark; None = the phone's setting
+    # What the person (through the app) said was read wrongly: a list of reports, each
+    # {id, received_at, reported_at, source, note, fields: [{field, read, correct}], key}. Encrypted.
+    feedback: Mapped[list | None] = mapped_column(EncryptedJSON)
 
     client: Mapped[ApiClient] = relationship()
     media: Mapped[list["Media"]] = relationship(back_populates="verification", cascade="all, delete-orphan")
@@ -221,6 +224,8 @@ def _migrate(engine) -> None:  # noqa: ANN001
             conn.execute(text("ALTER TABLE verifications ADD COLUMN back_button_seconds INTEGER"))
         if "allow_gallery" not in client_cols:
             conn.execute(text("ALTER TABLE api_clients ADD COLUMN allow_gallery BOOLEAN"))
+        if "feedback" not in cols:
+            conn.execute(text("ALTER TABLE verifications ADD COLUMN feedback BLOB"))
         if "theme" not in cols:
             conn.execute(text("ALTER TABLE verifications ADD COLUMN theme VARCHAR(10)"))
         if "allow_gallery" not in cols:

@@ -73,7 +73,7 @@ def delete_entirely(db: Session, v: Verification, actor: str) -> None:
 def erase(db: Session, v: Verification, actor: str) -> None:
     """Right-to-erasure: remove images, biometrics and extracted PII, keep the audit trail."""
     purge_media(db, v)
-    v.claimed = v.result = v.face_embedding = v.doc_number_hash = None
+    v.claimed = v.result = v.face_embedding = v.doc_number_hash = v.feedback = None
     v.status = "deleted"
     audit(db, actor, "verification.erased", v.id)
 

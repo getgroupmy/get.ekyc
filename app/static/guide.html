@@ -381,6 +381,13 @@ curl -s -X DELETE BASE/v1/verifications/$ID -H "X-API-Key: $EKYC_KEY"   # erases
   <pre><code>curl -s -X POST BASE/v1/verifications/$ID/close -H "X-API-Key: $EKYC_KEY" -H "Content-Type: application/json" \
   -d '{"reason": "duplicate ID: sign-up stopped"}'</code></pre>
   <p class="mute">Only a verification in <code>review</code> can be closed (409 otherwise; closing it twice is fine). It becomes <code>rejected</code>, <code>decided_by: "client"</code>, with <code>closed_by_client</code> added to its reasons; photos and details are kept for the record and no webhook is sent. A closed verification no longer counts in duplicate checks, so to keep an ID blocked rely on your own rule, or leave it in review. To forget a verification altogether use <code>DELETE</code>.</p>
+  <h3>Tell get.ekyc what it read wrongly</h3>
+  <p>When you show a person what was read from their document and they correct it, send the correction (from your server, with your API key). get.ekyc keeps it with the verification to measure and improve its reading.</p>
+  <pre><code>curl -s -X POST BASE/v1/verifications/$ID/feedback -H "X-API-Key: $EKYC_KEY" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 7f3c…" \
+  -d '{"fields": [{"field": "full_name", "correct": "ALI BIN ABU"}, {"field": "address", "correct": null}],
+       "note": "postcode missing", "source": "user"}'</code></pre>
+  <p class="mute"><code>field</code> is a key of <code>result.extracted</code>; <code>correct</code> may be null (wrong, but not said what it should be). At least one field or a note. Answers <code>{ok, feedback_id, received}</code>. A later report is kept as a further one; with the same <code>Idempotency-Key</code> a repeat returns the first answer and stores nothing new, so retrying is safe. 404: not your verification. 409: it was erased. A correction is the person's claim: it never changes the result or the decision, and it is erased with the verification.</p>
 </section>
 
 <section id="rules">

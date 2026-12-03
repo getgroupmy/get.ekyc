@@ -65,6 +65,8 @@ def export_zip(db: Session, limit: int = 500) -> tuple[bytes, int]:
                 "liveness_challenge": v.liveness_challenge,
                 "extracted": result.get("extracted"), "checks": result.get("checks"), "scores": result.get("scores"),
                 "engine_version": result.get("engine_version"),
+                # what the person said was read wrongly, and what it should be: the answers to measure against
+                "feedback": [{k: r.get(k) for k in ("received_at", "source", "note", "fields")} for r in (v.feedback or [])],
             }
             zf.writestr(f"{v.id}/result.json", json.dumps(label, indent=1, default=str))
             for m in v.media:

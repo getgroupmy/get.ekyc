@@ -4,7 +4,10 @@ import re
 import secrets
 from datetime import timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from typing import Literal
+
+from fastapi import (APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Request, Response,
+                     UploadFile)
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -229,6 +232,52 @@ def start_processing(db: Session, v: Verification, actor: str, background: Backg
     db.commit()
     background.add_task(service.process, v.id)
     return verification_out(v, service.required_media(v))
+
+
+class FieldReport(BaseModel):
+    field: str = Field(pattern=r"^[A-Za-z0-9_]{1,40}$", description="A key of result.extracted, e.g. full_name")
+    correct: str | None = Field(default=None, max_length=300,
+                                description="What it should be; null = wrong, but the person did not say what")
+
+
+class FeedbackIn(BaseModel):
+    fields: list[FieldReport] = Field(default_factory=list, max_length=20)
+    note: str | None = Field(default=None, max_length=500)
+    reported_at: str | None = Field(default=None, max_length=40, description="When the person reported it (ISO 8601)")
+    source: Literal["user", "admin", "system"] = "user"
+
+
+@router.post("/{vid}/feedback")
+def feedback(vid: str, body: FeedbackIn, client: ApiClient = Depends(require_client), db: Session = Depends(get_db),
+             idempotency_key: str | None = Header(default=None, max_length=80)):
+    """What the person said get.ekyc read wrongly, and what it should be: kept
+    with the verification to measure and improve the reading. It is the
+    person's claim, so it never changes the result or the decision. A later
+    report is kept as a further one; with an Idempotency-Key header a repeat
+    returns the first answer and stores nothing new."""
+    v = _get(db, client, vid)
+    if v.status == "deleted":
+        raise HTTPException(409, "this verification was erased: there is nothing left to compare the report with")
+    note = (body.note or "").strip() or None
+    if not body.fields and not note:
+        raise HTTPException(422, "say which fields were wrong (fields) or add a note")
+    reports = list(v.feedback or [])
+    if idempotency_key:
+        for r in reports:
+            if r.get("key") == idempotency_key:
+                return {"ok": True, "feedback_id": r["id"], "received": len(r.get("fields") or [])}
+    if len(reports) >= 20:
+        raise HTTPException(429, "this verification already has 20 reports")
+    read = ((v.result or {}).get("extracted") or {})
+    fields = [{"field": f.field, "read": read.get(f.field), "correct": (f.correct or "").strip() or None}
+              for f in body.fields]
+    rid = "fb_" + secrets.token_hex(8)
+    reports.append({"id": rid, "received_at": utcnow().isoformat() + "Z", "reported_at": body.reported_at,
+                    "source": body.source, "note": note, "fields": fields, "key": idempotency_key})
+    v.feedback = reports
+    # field names only in the audit trail: the values are personal data and stay in the encrypted report
+    audit(db, f"client:{client.id}", "verification.feedback", v.id, ",".join(f["field"] for f in fields)[:200] or "note")
+    return {"ok": True, "feedback_id": rid, "received": len(fields)}
 
 
 class CloseIn(BaseModel):
