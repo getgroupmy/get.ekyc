@@ -199,3 +199,15 @@ def test_the_app_decides_whether_the_gallery_is_offered(client, app_key):
     assert info(client.post(BASE, json={"external_ref": "g4", "allow_gallery": True}, headers=key).json())["allow_gallery"] is True
     row = next(c for c in client.get("/admin/api/clients", headers=ADMIN).json()["items"] if c["id"] == cid)
     assert row["allow_gallery"] is False
+
+
+def test_the_back_button_wait_is_set_per_app(client, app_key):
+    key, cid = app_key
+    info = lambda v: client.get("/v1/hosted/" + v["hosted_url"].rsplit("/", 1)[-1]).json()  # noqa: E731
+    assert info(client.post(BASE, json={"external_ref": "b1"}, headers=key).json())["back_button_seconds"] == 10
+    r = client.put(f"/admin/api/clients/{cid}/approval", json={"back_button_seconds": 4}, headers=ADMIN).json()
+    assert r["back_button_seconds"] == 4 and client.get("/v1/settings", headers=key).json()["back_button_seconds"] == 4
+    assert info(client.post(BASE, json={"external_ref": "b2"}, headers=key).json())["back_button_seconds"] == 4
+    v = client.post(BASE, json={"external_ref": "b3", "back_button_seconds": 0}, headers=key).json()
+    assert v["back_button_seconds"] == 0 and info(v)["back_button_seconds"] == 0     # 0 is a real value, not "unset"
+    assert client.put("/v1/settings", json={"back_button_seconds": 500}, headers=key).status_code == 422

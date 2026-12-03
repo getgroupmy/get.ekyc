@@ -64,6 +64,9 @@ class ApiClient(Base):
     duplicate_face: Mapped[str | None] = mapped_column(String(10))
     # Hosted page: may the person pick the document photo from the gallery? None = yes (as before).
     allow_gallery: Mapped[bool | None] = mapped_column(Boolean)
+    # Hosted page, when the check is done: seconds it waits for the app to take over before it
+    # shows "Back to the app". None = 10; 0 = show the button at once.
+    back_button_seconds: Mapped[int | None] = mapped_column(Integer)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -96,6 +99,7 @@ class Verification(Base):
     approval_mode: Mapped[str | None] = mapped_column(String(20))  # as resolved when created; None = "strict"
     duplicate_face: Mapped[str | None] = mapped_column(String(10))  # as resolved when created; None = "review"
     allow_gallery: Mapped[bool | None] = mapped_column(Boolean)  # as resolved when created; None = yes
+    back_button_seconds: Mapped[int | None] = mapped_column(Integer)  # as resolved when created; None = 10
 
     client: Mapped[ApiClient] = relationship()
     media: Mapped[list["Media"]] = relationship(back_populates="verification", cascade="all, delete-orphan")
@@ -210,6 +214,10 @@ def _migrate(engine) -> None:  # noqa: ANN001
             conn.execute(text("ALTER TABLE api_clients ADD COLUMN test_approval_mode VARCHAR(20)"))
         if "test_skip_duplicates" not in client_cols:
             conn.execute(text("ALTER TABLE api_clients ADD COLUMN test_skip_duplicates BOOLEAN DEFAULT 0"))
+        if "back_button_seconds" not in client_cols:
+            conn.execute(text("ALTER TABLE api_clients ADD COLUMN back_button_seconds INTEGER"))
+        if "back_button_seconds" not in cols:
+            conn.execute(text("ALTER TABLE verifications ADD COLUMN back_button_seconds INTEGER"))
         if "allow_gallery" not in client_cols:
             conn.execute(text("ALTER TABLE api_clients ADD COLUMN allow_gallery BOOLEAN"))
         if "allow_gallery" not in cols:

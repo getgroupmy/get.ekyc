@@ -51,7 +51,8 @@ def _client_out(c: ApiClient) -> dict:
             "active": c.active, "created_by": c.created_by, "created_at": c.created_at.isoformat() + "Z",
             "approval_mode": c.approval_mode or "strict", "test_approval_mode": c.test_approval_mode or "same",
             "test_skip_duplicates": bool(c.test_skip_duplicates), "duplicate_face": c.duplicate_face or "review",
-            "allow_gallery": c.allow_gallery is not False}
+            "allow_gallery": c.allow_gallery is not False,
+            "back_button_seconds": 10 if c.back_button_seconds is None else c.back_button_seconds}
 
 
 @router.post("/clients", status_code=201)

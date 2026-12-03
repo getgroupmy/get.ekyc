@@ -599,13 +599,15 @@ function editApproval(c) {
   const face = sel(c.duplicate_face, [["review", "Send to review: a person decides"], ["reject", "Reject the sign-up (one person, one account)"]]);
   const [skip, skipRow] = tick(c.test_skip_duplicates, "Test runs skip the duplicate check (same ID, face or photo on another test account)");
   const [gal, galRow] = tick(c.allow_gallery, "Allow \u201cChoose from gallery\u201d for the ID photo");
+  const back = h("input", { type: "number", min: "0", max: "120", style: "max-width:120px" }); back.value = c.back_button_seconds;
   const msg = h("span", { class: "mute" });
   const box = $("cset");
   const save = h("button", { class: "btn primary", onclick: async () => {
     msg.textContent = "Saving…";
     try {
       await api(`/clients/${c.id}/approval`, { method: "PUT", body: JSON.stringify({ approval_mode: live.value, test_approval_mode: test.value,
-        test_skip_duplicates: skip.checked, duplicate_face: face.value, allow_gallery: gal.checked }) });
+        test_skip_duplicates: skip.checked, duplicate_face: face.value, allow_gallery: gal.checked,
+        back_button_seconds: Math.max(0, Math.min(120, parseInt(back.value, 10) || 0)) }) });
       await loadClients(); box.classList.add("hide");
     } catch (e) { msg.textContent = "Not saved: " + e.message; }
   } }, "Save");
@@ -616,6 +618,7 @@ function editApproval(c) {
     field("A selfie that matches the face on another of this app's accounts", face, "Reject applies only when the other account's check was approved."),
     field("Testing", skipRow, "Real checks are always checked for duplicates."),
     field("ID photo", galRow, "Unticked: the photo must be taken live with the camera."),
+    field("When the check is done: seconds before \u201cBack to the app\u201d shows", back, "The page tells the app at once and counts down; the button appears only if the app has not taken over by then. 0 shows it at once."),
     h("p", { class: "bar" }, save, h("button", { class: "btn", onclick: () => box.classList.add("hide") }, "Close"), msg));
   box.classList.remove("hide"); box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }

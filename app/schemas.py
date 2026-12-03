@@ -49,6 +49,11 @@ class CreateVerification(BaseModel):
         description="When get.ekyc approves on its own, for this verification: strict (only a machine-confirmed "
                     "document + face + liveness), standard (every check clean) or manual (never). Default: your "
                     "client's setting (PUT /v1/settings), which starts as strict.")
+    back_button_seconds: int | None = Field(
+        default=None, ge=0, le=120,
+        description="Hosted page, when the check is done: it tells your app at once and counts down this many "
+                    "seconds before showing \"Back to the app\" (for when the app did not take over). 0 shows the "
+                    "button at once. Default: your client's setting (PUT /v1/settings), which starts as 10.")
     allow_gallery: bool | None = Field(
         default=None,
         description="Hosted page: whether the person may choose the document photo from their gallery instead of "
@@ -108,6 +113,7 @@ def verification_out(v: Verification, required: list[str], *, admin: bool = Fals
         "approval_mode": v.approval_mode or "strict",
         "duplicate_face": v.duplicate_face or "review",
         "allow_gallery": v.allow_gallery is not False,
+        "back_button_seconds": 10 if v.back_button_seconds is None else v.back_button_seconds,
         "required_media": required,
         "uploaded_media": sorted(m.kind for m in v.media),
         "reasons": v.reasons or [],

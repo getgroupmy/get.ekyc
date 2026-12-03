@@ -78,7 +78,7 @@ const T = {
     done: "All done", doneMsg: "Thank you. Your identity check has been sent.", review: "Thank you. A member of our team will look at your check shortly.",
     checking: "Checking your details…", checkingMsg: "This usually takes under a minute. Please keep this page open.",
     stillChecking: "Still checking. You can go back to the app; it will tell you the result.",
-    back: "Back to the app", close: "You can close this page now.", cancel: "Cancel",
+    returning: "Taking you back to the app… {n}", back: "Back to the app", close: "You can close this page now.", cancel: "Cancel",
     welcome: "Confirm your identity", welcomeMsg: "{c} needs to confirm who you are. It takes about 2 minutes.",
     need: "You will need", needDoc: "Your MyKad, passport or other ID", needFace: "Your face, in good light",
     agree: "I agree to this", start: "Start",
@@ -117,7 +117,7 @@ const T = {
     done: "Selesai", doneMsg: "Terima kasih. Semakan identiti anda telah dihantar.", review: "Terima kasih. Pasukan kami akan menyemak permohonan anda sebentar lagi.",
     checking: "Menyemak butiran anda…", checkingMsg: "Biasanya kurang dari satu minit. Sila kekalkan halaman ini.",
     stillChecking: "Masih menyemak. Anda boleh kembali ke aplikasi; keputusan akan dimaklumkan di sana.",
-    back: "Kembali ke aplikasi", close: "Anda boleh tutup halaman ini sekarang.", cancel: "Batal",
+    returning: "Kembali ke aplikasi… {n}", back: "Kembali ke aplikasi", close: "Anda boleh tutup halaman ini sekarang.", cancel: "Batal",
     welcome: "Sahkan identiti anda", welcomeMsg: "{c} perlu mengesahkan identiti anda. Ia mengambil masa kira-kira 2 minit.",
     need: "Anda perlukan", needDoc: "MyKad, pasport atau dokumen pengenalan lain", needFace: "Wajah anda, di tempat yang terang",
     agree: "Saya bersetuju", start: "Mula",
@@ -252,11 +252,22 @@ function pick(input) {
 }
 
 // --- screens -------------------------------------------------------------------------
-function message(title, msg, url, icon, status) {
+// `wait`: seconds to count down before "Back to the app" is offered. While it counts the app has
+// already been told and normally takes over; the button is for when it did not.
+function message(title, msg, url, icon, status, wait = 0) {
   progress(4);
-  render = () => show(h("div", { class: "big" }, icon || ""), h("h1", {}, t(title)), h("p", { class: "mute" }, t(msg)),
-    h("div", { class: "spacer" }),
-    url || embedded() ? h("button", { class: "btn", onclick: () => leave(url, status) }, t("back")) : h("p", { class: "mute" }, t("close")));
+  const until = Date.now() + wait * 1000;
+  let timer = null;
+  render = () => {
+    const left = Math.ceil((until - Date.now()) / 1000), can = url || embedded();
+    show(h("div", { class: "big" }, icon || ""), h("h1", {}, t(title)), h("p", { class: "mute" }, t(msg)),
+      h("div", { class: "spacer" }),
+      !can ? h("p", { class: "mute" }, t("close"))
+        : left > 0 ? h("p", { class: "mute", style: "text-align:center" }, t("returning", { n: left }))
+        : h("button", { class: "btn", onclick: () => leave(url, status) }, t("back")));
+    clearTimeout(timer);
+    if (can && left > 0) timer = setTimeout(() => render(), 1000);
+  };
   render();
 }
 function welcome() {
@@ -692,12 +703,13 @@ async function submit() {
     if (st?.finished) return finish(st);
   }
   const st = await call("/status").catch(() => ({}));
-  message("done", "stillChecking", st.return_url, "⏳", "submitted");
-  if (st.return_url || embedded()) setTimeout(() => leave(st.return_url, "submitted"), 4000);
+  message("done", "stillChecking", st.return_url, "⏳", "submitted", S.back_button_seconds ?? 10);
+  if (st.return_url || embedded()) setTimeout(() => leave(st.return_url, "submitted"), 1500);
 }
 function finish(st) {
-  message("done", st.state === "review" ? "review" : "doneMsg", st.return_url, "✅", st.state);
-  if (st.return_url || embedded()) setTimeout(() => leave(st.return_url, st.state), 2500);
+  // tell the app at once (it normally closes this page or moves on); count down; then offer the button
+  message("done", st.state === "review" ? "review" : "doneMsg", st.return_url, "✅", st.state, S.back_button_seconds ?? 10);
+  if (st.return_url || embedded()) setTimeout(() => leave(st.return_url, st.state), 1500);
 }
 function fail(e, retry) {
   render = () => show(h("h1", {}, "⚠️"), h("div", { class: "note bad" }, t("error", { e: e.message })), h("div", { class: "spacer" }),

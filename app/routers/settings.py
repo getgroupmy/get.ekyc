@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..auth import require_client
@@ -23,6 +23,7 @@ def settings_out(c: ApiClient) -> dict:
             "test_skip_duplicates": bool(c.test_skip_duplicates),
             "duplicate_face": c.duplicate_face or "review",
             "allow_gallery": c.allow_gallery is not False,
+            "back_button_seconds": 10 if c.back_button_seconds is None else c.back_button_seconds,
             "modes": {"strict": "Approve only a machine-confirmed document (MyKad number, passport / MRZ check "
                                 "digits, authentic chip) with a matching face and liveness",
                       "standard": "Approve whenever every check is clean, whatever the document",
@@ -39,6 +40,8 @@ class SettingsIn(BaseModel):
     duplicate_face: Literal["review", "reject"] | None = None
     # Hosted page: may the person choose the document photo from the gallery (true) or only take it live (false)?
     allow_gallery: bool | None = None
+    # Hosted page, when done: seconds to wait for the app to take over before showing "Back to the app" (0-120).
+    back_button_seconds: int | None = Field(default=None, ge=0, le=120)
 
 
 def apply(db: Session, c: ApiClient, body: SettingsIn, actor: str) -> dict:
@@ -46,6 +49,8 @@ def apply(db: Session, c: ApiClient, body: SettingsIn, actor: str) -> dict:
         c.approval_mode = body.approval_mode
     if body.test_approval_mode is not None:
         c.test_approval_mode = None if body.test_approval_mode == "same" else body.test_approval_mode
+    if body.back_button_seconds is not None:
+        c.back_button_seconds = body.back_button_seconds
     if body.allow_gallery is not None:
         c.allow_gallery = body.allow_gallery
     if body.duplicate_face is not None:
