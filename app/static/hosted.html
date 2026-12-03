@@ -397,15 +397,32 @@ async function liveDoc(kind) {
   const keep = render;
   render = () => {};
   show(h("div", { class: "frame docview" }, video, guide, dim, cueEl, prep), h("div", { class: "spacer" }), shutter, cancel);
+  // 1080p, not 4K: on an iPhone the 4K mode has a narrower view, so the picture jumped closer as it started.
+  const want = { width: { ideal: 1920 }, height: { ideal: 1080 } };
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false,
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, ...want } });
   } catch (e) { track("doc_camera_failed", e?.name || e); render = keep; return undefined; }
-  track("doc_camera_open", kind);
+  // A phone with several rear lenses gives a combined camera by default, which swaps to the
+  // ultra-wide lens when a card is held close: the picture then shifts, because that lens sits
+  // elsewhere on the phone. Use the plain main rear camera when the phone names one. Done while
+  // "Preparing camera…" still covers the box, so nothing is seen to jump.
+  try {
+    const cur = stream.getVideoTracks()[0];
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+    const main = cams.find(d => /^(back camera|kamera belakang|rear camera)$/i.test(d.label.trim()));
+    if (main && main.deviceId && main.deviceId !== cur.getSettings().deviceId) {
+      const one = await navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: main.deviceId }, ...want } });
+      stream.getTracks().forEach(tr => tr.stop());
+      stream = one;
+    }
+  } catch {}
+  const st = stream.getVideoTracks()[0];
+  track("doc_camera_open", `${kind} ${st.label} ${st.getSettings().width}x${st.getSettings().height}`);
   video.srcObject = stream;
   video.play().catch(() => {});
   await pictureReady(video);
+  await new Promise(r => setTimeout(r, 350));   // let exposure and focus settle before the picture is shown
   prep.remove();
   return new Promise(resolve => {
     let watching = true;
