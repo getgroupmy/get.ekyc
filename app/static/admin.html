@@ -199,6 +199,21 @@
       <p id="cscasum"></p>
       <p class="bar"><button class="btn" id="cscago">Check for update</button><span id="cscamsg" class="mute"></span></p>
     </div>
+    <div class="card hide" id="ocrcard">
+      <h2>Other OCR system</h2>
+      <p class="mute">Owners only. One more reading of each document from another OCR system, next to the two engines on this server: it adds a vote, never replaces them, and checks carry on without it when it is slow or down. Document photos are sent to the address below: use your own server (GET.ocr), or say so in your privacy notice.</p>
+      <p class="bar"><label><input type="checkbox" id="ocron"> Use it</label>
+        <select id="ocrprov"></select>
+        <input id="ocrurl" placeholder="https://ocr.getcdn.link" style="min-width:260px">
+        <input id="ocrkey" type="password" placeholder="API key (leave empty to keep)" autocomplete="off"></p>
+      <div id="ocrmore" class="hide"><p class="bar">
+        <input id="ocrhdr" placeholder="Key header (X-API-Key)"><input id="ocrpre" placeholder="Key prefix (e.g. Bearer )">
+        <select id="ocras"><option value="base64">image as base64 in JSON</option><option value="multipart">image as a file upload</option></select>
+        <input id="ocrfld" placeholder="Image field (file)"><input id="ocrpath" placeholder="Text is at (e.g. result.text)">
+        <input id="ocrextra" placeholder='Other fields as JSON, e.g. {"lang":"en"}' style="min-width:260px"></p></div>
+      <p class="bar"><button class="btn primary" id="ocrsave">Save</button><button class="btn" id="ocrtest">Send a test page</button><span id="ocrmsg" class="mute"></span></p>
+      <pre id="ocrout" class="hide"></pre>
+    </div>
     <div class="card hide" id="impcard">
       <h2>Improvement set</h2>
       <p class="mute">Owners only. Real checks of the last <b id="impdays">7</b> days (not test runs, not erased ones), kept to measure and improve the engine: the photos and what get.ekyc made of them, with any reviewer's decision. The download holds personal data: keep it safe, use it only to improve get.ekyc, and delete it when done. Every download is in the audit trail.</p>
@@ -314,6 +329,42 @@ $("impgo").onclick = async () => {
     $("impmsg").textContent = "Downloaded.";
   } catch (e) { $("impmsg").textContent = e.message; }
 };
+async function loadOcr() {
+  $("ocrcard").classList.toggle("hide", !may("ocr.manage"));
+  if (!may("ocr.manage")) return;
+  try {
+    const s = await json("/ocr");
+    $("ocrprov").replaceChildren(...Object.entries(s.providers).map(([k, n]) => h("option", { value: k }, n)));
+    $("ocron").checked = s.enabled; $("ocrprov").value = s.provider; $("ocrurl").value = s.url;
+    $("ocrkey").placeholder = s.has_key ? "API key saved (leave empty to keep)" : "API key";
+    $("ocrhdr").value = s.key_header; $("ocrpre").value = s.key_prefix; $("ocras").value = s.image_as;
+    $("ocrfld").value = s.image_field; $("ocrpath").value = s.text_path;
+    $("ocrextra").value = Object.keys(s.extra || {}).length ? JSON.stringify(s.extra) : "";
+    $("ocrmore").classList.toggle("hide", s.provider !== "http_json");
+    if (s.paused) $("ocrmsg").textContent = "It failed a moment ago and is being left alone for a minute.";
+  } catch (e) { $("ocrmsg").textContent = e.message; }
+}
+$("ocrprov").onchange = () => $("ocrmore").classList.toggle("hide", $("ocrprov").value !== "http_json");
+$("ocrsave").onclick = async () => {
+  $("ocrmsg").textContent = "Saving…";
+  try {
+    let extra = {};
+    if ($("ocrextra").value.trim()) extra = JSON.parse($("ocrextra").value);
+    await api("/ocr", { method: "PUT", body: JSON.stringify({ enabled: $("ocron").checked, provider: $("ocrprov").value,
+      url: $("ocrurl").value.trim(), key: $("ocrkey").value ? $("ocrkey").value : null,
+      key_header: $("ocrhdr").value.trim() || "X-API-Key", key_prefix: $("ocrpre").value, image_as: $("ocras").value,
+      image_field: $("ocrfld").value.trim() || "file", text_path: $("ocrpath").value.trim() || "text", extra }) });
+    $("ocrkey").value = ""; await loadOcr(); $("ocrmsg").textContent = "Saved.";
+  } catch (e) { $("ocrmsg").textContent = "Not saved: " + e.message; }
+};
+$("ocrtest").onclick = async () => {
+  $("ocrmsg").textContent = "Sending a test page…"; $("ocrout").classList.add("hide");
+  try {
+    const r = await json("/ocr/test", { method: "POST" });
+    $("ocrmsg").textContent = r.ok ? `It read the test page correctly in ${r.ms} ms.` : r.error ? `It failed: ${r.error}` : `It answered in ${r.ms} ms, but did not read the test page correctly:`;
+    if (r.text !== undefined) { $("ocrout").textContent = r.text || "(no text)"; $("ocrout").classList.remove("hide"); }
+  } catch (e) { $("ocrmsg").textContent = e.message; }
+};
 function showCsca(s) {
   $("cscasum").textContent = s.installed
     ? `Installed: the ${s.issued || "?"} list · ${s.certificates} certificates from ${s.countries.length} countries` +
@@ -341,6 +392,7 @@ $("cscago").onclick = async () => {
 async function loadChanges() {
   loadImprovement();
   loadCsca();
+  loadOcr();
   $("syscard").classList.toggle("hide", !may("system.update"));
   const d = await json("/changelog");
   const v = d.current || {};

@@ -162,6 +162,12 @@ def read_texts(img: np.ndarray) -> list[str]:
         if thicken:
             m = cv2.erode(m, np.ones((3, 3), np.uint8))
         out.append(_tess(m, lang="eng", config=f"--psm {psm}"))
+    # one more reading from another OCR system, when the owner switched one on:
+    # a further vote after the local ones, never instead of them
+    from . import external_ocr
+    extra = external_ocr.read(img)
+    if extra:
+        out.append(extra)
     return out
 
 

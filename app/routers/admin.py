@@ -569,6 +569,70 @@ def csca_refresh(db: Session = Depends(get_db), ctx: Ctx = Depends(need("complia
     return {**out, **csca.status()}
 
 
+# --- another OCR system as one more reading (owner only) --------------------------------------
+class OcrSetting(BaseModel):
+    enabled: bool = False
+    provider: str = "getocr"
+    url: str = Field(default="", max_length=500)
+    key: str | None = Field(default=None, max_length=500)  # None: keep the saved key
+    timeout_s: float = 8.0
+    key_header: str = Field(default="X-API-Key", max_length=60)
+    key_prefix: str = Field(default="", max_length=20)
+    image_as: str = "base64"
+    image_field: str = Field(default="file", max_length=60)
+    extra: dict = Field(default_factory=dict)
+    text_path: str = Field(default="text", max_length=120)
+
+
+def _ocr_sample():  # noqa: ANN202
+    """A small printed test page, to try the other system without a real document."""
+    import cv2
+    import numpy as np
+    img = np.full((420, 1100, 3), 255, np.uint8)
+    for i, line in enumerate(("GET EKYC TEST PAGE", "NAMA / NAME  ALI BIN ABU", "NO. 900514-10-5231")):
+        cv2.putText(img, line, (40, 110 + i * 110), cv2.FONT_HERSHEY_SIMPLEX, 1.8, (0, 0, 0), 4, cv2.LINE_AA)
+    return img
+
+
+@router.get("/ocr")
+def ocr_setting(ctx: Ctx = Depends(need("ocr.manage"))):
+    from ..pipeline import external_ocr
+    return external_ocr.public()
+
+
+@router.put("/ocr")
+def ocr_save(body: OcrSetting, db: Session = Depends(get_db), ctx: Ctx = Depends(need("ocr.manage"))):
+    from ..pipeline import external_ocr
+    old = external_ocr.load()
+    data = body.model_dump()
+    key = data.pop("key")
+    cfg = external_ocr.Config(**data, key=old.key if key is None else key.strip())
+    try:
+        external_ocr.save(cfg)
+    except external_ocr.OcrError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    audit(db, ctx.actor, "ocr.setting", detail=f"{cfg.provider} {'on' if cfg.enabled else 'off'} {cfg.url[:120]}")
+    return external_ocr.public()
+
+
+@router.post("/ocr/test")
+def ocr_test(ctx: Ctx = Depends(need("ocr.manage"))):
+    """Send a printed test page (no personal data) to the saved system and show what it read."""
+    import time
+
+    from ..pipeline import external_ocr
+    cfg = external_ocr.load()
+    if not cfg.url:
+        raise HTTPException(409, "save the address first")
+    t = time.perf_counter()
+    try:
+        text = external_ocr.read_now(cfg, _ocr_sample())
+    except external_ocr.OcrError as exc:
+        return {"ok": False, "error": str(exc), "ms": round((time.perf_counter() - t) * 1000)}
+    up = text.upper()
+    return {"ok": "ALI BIN ABU" in up and "900514" in up, "text": text[:400], "ms": round((time.perf_counter() - t) * 1000)}
+
+
 # --- the improvement set (owner only) -------------------------------------------------------
 @router.get("/improvement")
 def improvement_summary(db: Session = Depends(get_db), ctx: Ctx = Depends(need("improvement.export"))):
