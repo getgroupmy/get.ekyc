@@ -51,6 +51,36 @@
   .slot select, .slot input.file { margin-bottom:6px; }
   .thumb { width:56px; height:40px; object-fit:cover; border-radius:6px; border:1px solid var(--line); }
   dl { display:grid; grid-template-columns:max-content 1fr; gap:4px 16px; margin:0; } dt { color:var(--mute); } dd { margin:0; word-break:break-word; }
+  nav button { white-space:nowrap; }
+  /* Phones: nothing may be wider than the screen. The tabs become one row that scrolls sideways,
+     wide tables scroll inside their own card, and the counters line up three to a row. */
+  @media (max-width: 760px) {
+    html, body { overflow-x:hidden; }
+    header { padding:10px 12px; gap:8px 10px; }
+    header h1 { font-size:16px; margin:0; }
+    header > span[style*="flex:1"] { display:none; }
+    nav { order:5; width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; padding-bottom:2px; }
+    nav::-webkit-scrollbar { display:none; }
+    nav button { flex:0 0 auto; padding:8px 11px; }
+    header > a.mute { margin:0 0 0 auto !important; }
+    #health { order:6; flex:1 1 auto; font-size:12px; }
+    #whoami { order:7; margin-left:auto !important; font-size:12px; }
+    #logout { padding:6px 10px; }
+    main { padding:12px; }
+    .card { padding:14px 12px; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+    .card table { min-width:520px; }
+    .card dl { grid-template-columns:minmax(90px,max-content) 1fr; gap:4px 10px; }
+    .stats { display:grid; grid-template-columns:repeat(6,1fr); gap:8px; }
+    .stat { min-width:0; padding:10px 12px; grid-column:span 2; }
+    /* five counters: three on the first row, two wider ones on the second (four: two and two) */
+    .stat:nth-child(4):nth-last-child(2), .stat:nth-child(5):last-child,
+    .stat:nth-child(1):nth-last-child(4), .stat:nth-child(1):nth-last-child(4) ~ .stat { grid-column:span 3; }
+    .bar > select, .bar > input { width:auto; flex:1 1 140px; min-width:0; }
+    .bar > button.btn { flex:0 0 auto; }
+    .grid { grid-template-columns:1fr; }
+    #login { margin:24px auto !important; }
+    button.btn { padding:9px 12px; }
+  }
 </style>
 </head>
 <body>
