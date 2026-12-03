@@ -218,3 +218,19 @@ def test_hosted_page_runs_selfie_only(client, api_key, need_models, moves_ok):
     assert client.post(f"/v1/hosted/{t}/submit").status_code == 202
     assert client.get(f"/v1/hosted/{t}/status").json()["state"] == "approved"
     client.delete(f"/admin/api/verifications/{v['id']}", headers=ADMIN)
+
+
+def test_a_still_photo_a_little_off_centre_does_not_fail_liveness(monkeypatch):
+    """Three real runs in a row came back liveness_challenge_failed: the still
+    photo had to be within 0.13 of straight-on, which a real face (asymmetry, a
+    beard, the phone held low) can miss every time. The move is measured against
+    the still photo anyway, so only a clearly turned one is sent to a person."""
+    from app.pipeline import liveness
+    faces = iter([_face(yaw=0.18), _face(yaw=0.18, pitch=0.44), _face(yaw=0.18, w=180, top=0.15)])
+    monkeypatch.setattr(liveness, "_best", lambda img: next(faces))
+    img = np.zeros((10, 10, 3), np.uint8)
+    out = {c["name"]: c for c in liveness.three_step(img, None, img, img, ["still", "up", "portrait"])}
+    assert out["liveness"]["status"] == "pass", out["liveness"]
+    faces = iter([_face(yaw=0.32), _face(yaw=0.32, pitch=0.44), _face(yaw=0.2, w=180, top=0.15)])
+    out = {c["name"]: c for c in liveness.three_step(img, None, img, img, ["still", "up", "portrait"])}
+    assert out["liveness"]["status"] == "review" and out["liveness"]["detail"]["step"] == "still"

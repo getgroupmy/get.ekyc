@@ -112,7 +112,7 @@ def precheck(kind: str, img: np.ndarray, selfie: np.ndarray | None, challenge: l
     if face is None:
         return {"ok": False, "hint": "liveness_no_face"}
     if kind == "selfie":
-        ok = abs(face.yaw) <= get_settings().liveness_yaw_center
+        ok = abs(face.yaw) <= get_settings().liveness_still_yaw
         return {"ok": ok, "hint": None if ok else "still_not_frontal"}
     still = _best(selfie) if selfie is not None else None
     if still is None:
@@ -150,7 +150,7 @@ def three_step(selfie: np.ndarray | None, selfie_embedding: np.ndarray | None, m
     if sims and min(sims.values()) < s.face_review_threshold:
         return [check("liveness", FAIL, "liveness_face_mismatch", **detail)]
     stepped_back = scale <= s.portrait_max_scale
-    if abs(still.yaw) > s.liveness_yaw_center:
+    if abs(still.yaw) > s.liveness_still_yaw:
         out.append(check("liveness", REVIEW, "liveness_challenge_failed", step="still", **detail))
     elif not seen or not stepped_back:
         status = FAIL if s.liveness_move_action == "reject" else REVIEW

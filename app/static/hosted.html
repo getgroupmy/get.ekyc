@@ -606,6 +606,9 @@ function face() {
       }
       oval.classList.add("done");
       shots.push(await frame(video));
+      // what the page measured when it took this photo, for tuning against the server's own reading
+      if (last) track("guided_step", `${c} yaw ${last.yaw.toFixed(2)} pitch ${last.pitch.toFixed(2)} w ${last.w.toFixed(2)}` +
+        (base ? ` vs still ${base.yaw.toFixed(2)}/${base.pitch.toFixed(2)}/${base.w.toFixed(2)}` : "") + (timedOut ? " (timed out)" : ""));
       if (c === "selfie") base = last || measure() || { yaw: 0, pitch: 0.5, w: 0.5 };
       if (c === "selfie") await blinkStep();
       if ((c === "left" || c === "right") && last && !firstTurn) firstTurn = last.yaw - base.yaw;

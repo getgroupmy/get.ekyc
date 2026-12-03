@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     liveness_yaw_turn: float = 0.20  # min |nose offset / eye distance| for a head turn
     liveness_yaw_center: float = 0.13  # max for the "center" step
     # three-step liveness: still selfie, one random move, a step-back portrait
+    # The still selfie only has to be roughly straight-on: the move is measured against it, so a
+    # face that reads a little off-centre (asymmetry, a beard, the phone held low) must not fail it.
+    liveness_still_yaw: float = 0.25
     liveness_pitch_move: float = 0.07  # min change of Face.pitch against the still selfie for up / down (~12 degrees)
     liveness_move_action: str = "review"  # a move not seen: "review" (a person decides) or "reject"
     portrait_max_scale: float = 0.75  # the portrait's face is at most this wide, relative to the selfie's
