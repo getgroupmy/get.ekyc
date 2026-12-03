@@ -235,7 +235,10 @@ def _process(verification_id: str) -> None:
             if outcome.document_number:
                 kind = outcome.extracted.get("document_type") or v.document_type
                 doc_hash = crypto.keyed_hash(f"{kind}:{''.join(outcome.document_number.upper().split())}")
-            dup = _duplicates(db, v, outcome.selfie_embedding, doc_hash, outcome.extracted)
+            if v.is_test and v.client is not None and v.client.test_skip_duplicates:
+                dup = check("duplicate", "skipped", "test_duplicates_off")  # the app's own test setting
+            else:
+                dup = _duplicates(db, v, outcome.selfie_embedding, doc_hash, outcome.extracted)
             status, reasons = outcome.status, list(outcome.reasons)
             if dup["status"] == REVIEW and status != "rejected":
                 reasons.append(dup["code"])

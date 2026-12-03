@@ -88,3 +88,31 @@ def test_the_console_shows_and_sets_it(client, app_key):
     row = next(c for c in client.get("/admin/api/clients", headers=ADMIN).json()["items"] if c["id"] == cid)
     assert row["approval_mode"] == "manual" and row["test_approval_mode"] == "standard"
     assert client.get("/v1/settings", headers=key).json()["approval_mode"] == "manual"
+
+
+def test_test_runs_can_skip_the_duplicate_check(client, app_key, need_models):
+    key, cid = app_key
+    client.put("/v1/settings", json={"approval_mode": "standard"}, headers=key)
+    files = {"document_front": synth.passport_image(synth.td3_lines(number="K77777777"), synth.face_bgr()),
+             "selfie": synth.jpeg(synth.selfie())}
+    body = {"document_type": "passport", "test": True}
+    made = [_run(client, key, {**body, "external_ref": "tester-1"}, files)]
+    try:
+        made.append(_run(client, key, {**body, "external_ref": "tester-2"}, files))
+        assert made[-1]["status"] == "review" and "duplicate_document" in made[-1]["reasons"]  # as before
+
+        s = client.put("/v1/settings", json={"test_skip_duplicates": True}, headers=key).json()
+        assert s["test_skip_duplicates"] is True and s["approval_mode"] == "standard"
+        made.append(_run(client, key, {**body, "external_ref": "tester-3"}, files))
+        dup = next(c for c in made[-1]["result"]["checks"] if c["name"] == "duplicate")
+        assert made[-1]["status"] == "approved" and (dup["status"], dup["code"]) == ("skipped", "test_duplicates_off")
+
+        # a REAL check with the same passport under another user is still caught
+        made.append(_run(client, key, {"document_type": "passport", "external_ref": "real-1"}, files))
+        made.append(_run(client, key, {"document_type": "passport", "external_ref": "real-2"}, files))
+        assert made[-1]["status"] == "review" and "duplicate_document" in made[-1]["reasons"]
+        row = next(c for c in client.get("/admin/api/clients", headers=ADMIN).json()["items"] if c["id"] == cid)
+        assert row["test_skip_duplicates"] is True
+    finally:
+        for v in made:
+            client.delete(f"/admin/api/verifications/{v['id']}", headers=ADMIN)

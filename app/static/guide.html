@@ -260,6 +260,7 @@ await req.send();</code></pre>
   <pre><code>curl -s BASE/v1/settings -H "X-API-Key: $EKYC_KEY"
 curl -s -X PUT BASE/v1/settings -H "X-API-Key: $EKYC_KEY" -H "Content-Type: application/json" \
   -d '{"approval_mode": "strict", "test_approval_mode": "standard"}'   # "same": tests follow approval_mode</code></pre>
+  <p><b>Testing with one ID on many accounts:</b> <code>"test_skip_duplicates": true</code> (same call) makes your <i>test</i> runs skip the duplicate document / face / reused photo check; the <code>duplicate</code> check then reads <code>skipped</code> (<code>test_duplicates_off</code>). Real checks are always checked for duplicates.</p>
   <p class="mute">Applies to verifications created from then on. One verification can choose its own with <code>approval_mode</code> when it is created; each result says which rule was used (<code>approval_mode</code>, and the <code>auto_approval</code> check). The console's API clients page shows and sets it too.</p>
 </section>
 

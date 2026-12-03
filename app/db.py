@@ -57,6 +57,9 @@ class ApiClient(Base):
     # When get.ekyc approves on its own (see pipeline/checks.py APPROVAL_MODES); None = "strict".
     approval_mode: Mapped[str | None] = mapped_column(String(20))
     test_approval_mode: Mapped[str | None] = mapped_column(String(20))  # for test runs; None = same as approval_mode
+    # Test runs only: do not look for the same document, face or photo in other test runs
+    # (one tester, one ID, many test accounts). Real checks are always checked.
+    test_skip_duplicates: Mapped[bool | None] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -199,6 +202,8 @@ def _migrate(engine) -> None:  # noqa: ANN001
         if "approval_mode" not in client_cols:
             conn.execute(text("ALTER TABLE api_clients ADD COLUMN approval_mode VARCHAR(20)"))
             conn.execute(text("ALTER TABLE api_clients ADD COLUMN test_approval_mode VARCHAR(20)"))
+        if "test_skip_duplicates" not in client_cols:
+            conn.execute(text("ALTER TABLE api_clients ADD COLUMN test_skip_duplicates BOOLEAN DEFAULT 0"))
         if "approval_mode" not in cols:
             conn.execute(text("ALTER TABLE verifications ADD COLUMN approval_mode VARCHAR(20)"))
         if "consent" not in cols:

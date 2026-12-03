@@ -30,6 +30,7 @@ MESSAGES = {
     "liveness_frames_missing": "The liveness steps were not completed.",
     "liveness_no_face": "Your face was not visible during the liveness steps.",
     "liveness_challenge_failed": "The liveness steps (head move, step back) were not followed. Please try again.",
+    "test_duplicates_off": "Test run: the duplicate check is switched off for this app's tests.",
     "no_enrolled_face": "No verified identity yet to compare this selfie with.",
     "liveness_face_mismatch": "The liveness frames do not match the selfie.",
     "duplicate_document": "This document was already used by another account.",
