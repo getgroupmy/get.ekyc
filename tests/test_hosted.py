@@ -109,3 +109,12 @@ def test_a_selfie_as_the_document_is_called_out(client, api_key, need_models):
     client.post(f"/v1/hosted/{t}/consent", json={"accepted": True})
     up = client.put(f"/v1/hosted/{t}/media/document_front", files=_jpeg_file(synth.jpeg(synth.selfie()))).json()
     assert up["document"]["not_document"] is True and up["document"]["name"] is None
+
+
+def test_the_face_tracker_is_served_from_this_server(client):
+    r = client.get("/assets/mediapipe/vision_bundle.mjs")
+    assert r.status_code == 200 and "javascript" in r.headers["content-type"]
+    assert client.get("/assets/mediapipe/wasm/vision_wasm_internal.wasm").status_code == 200
+    assert client.get("/assets/mediapipe/face_landmarker.task").status_code == 200
+    csp = client.get("/v/" + "A" * 40).headers["content-security-policy"]
+    assert "default-src 'self'" in csp and "'wasm-unsafe-eval'" in csp and "connect-src 'self'" in csp  # nothing from elsewhere

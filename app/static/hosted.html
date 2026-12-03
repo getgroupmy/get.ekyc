@@ -32,6 +32,10 @@
   .frame video { transform:scaleX(-1); }
   .frame.docview { aspect-ratio:4/3; } .frame.docview video { transform:none; }
   .cardguide { position:absolute; left:7%; right:7%; top:50%; transform:translateY(-50%); aspect-ratio:1.586; border:3px solid rgba(255,255,255,.9); border-radius:14px; box-shadow:0 0 0 999px rgba(0,0,0,.35); }
+  .oval.ok { border-color:#2f7bff; } .oval.bad { border-color:#ff453a; } .oval.done { border-color:#30d158; }
+  .hold { position:absolute; left:18%; right:18%; top:8px; height:6px; border-radius:3px; background:rgba(255,255,255,.3); overflow:hidden; }
+  .hold i { display:block; height:100%; width:0; background:#2f7bff; }
+  .cue.bad { color:#ffd0cc; }
   .oval.far { inset:8% 32% 52%; transition:inset .4s; }
   .oval { position:absolute; inset:12% 18% 18%; border:3px solid rgba(255,255,255,.85); border-radius:50%; box-shadow:0 0 0 999px rgba(0,0,0,.35); }
   .cue { position:absolute; left:0; right:0; bottom:10px; text-align:center; color:#fff; font-weight:700; font-size:20px; text-shadow:0 1px 3px #000; }
@@ -94,6 +98,9 @@ const T = {
     portrait_too_close: "the phone was too close for the last photo", portrait_not_centred: "your face was not in the middle",
     portrait_no_room_below: "your shoulders were not in the picture", portrait_face_too_small: "you were too far away",
     portrait_not_frontal: "you were not facing the camera in the last photo",
+    gCloser: "Move closer", gFurther: "Move back a little", gCentre: "Put your face in the middle", gStraight: "Look straight at the camera",
+    gNoFace: "We can't see your face", gHold: "Hold still…", gFar: "Move the phone further away", gShoulders: "Hold the phone a little higher",
+    gLoading: "Getting the camera ready…",
     chip: "Read the chip", chipMsg: "Your {d} has a chip. Take off the phone case, place the phone flat on the passport's photo page or back cover, and hold still for a few seconds.",
     chipStart: "Read the chip", chipSkip: "Skip", chipReading: "Reading the chip… keep still", chipOk: "✓ Chip read",
     chipFail: "The chip could not be read: {e}. Try again, moving the phone slowly over the cover, or skip.",
@@ -128,6 +135,9 @@ const T = {
     portrait_too_close: "telefon terlalu dekat untuk gambar terakhir", portrait_not_centred: "wajah anda tidak di tengah",
     portrait_no_room_below: "bahu anda tiada dalam gambar", portrait_face_too_small: "anda terlalu jauh",
     portrait_not_frontal: "anda tidak menghadap kamera pada gambar terakhir",
+    gCloser: "Dekatkan sedikit", gFurther: "Jauhkan sedikit", gCentre: "Letakkan wajah di tengah", gStraight: "Pandang tepat ke kamera",
+    gNoFace: "Wajah anda tidak kelihatan", gHold: "Jangan bergerak…", gFar: "Jauhkan telefon lagi", gShoulders: "Angkat telefon tinggi sedikit",
+    gLoading: "Menyediakan kamera…",
     chip: "Baca cip", chipMsg: "{d} anda mempunyai cip. Tanggalkan sarung telefon, letakkan telefon rata pada halaman foto atau kulit belakang pasport, dan jangan bergerak beberapa saat.",
     chipStart: "Baca cip", chipSkip: "Langkau", chipReading: "Membaca cip… jangan bergerak", chipOk: "✓ Cip dibaca",
     chipFail: "Cip tidak dapat dibaca: {e}. Cuba lagi, gerakkan telefon perlahan di atas kulit pasport, atau langkau.",
@@ -204,6 +214,23 @@ function shrink(blob, max = 2000) {
     img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("not an image")); };
     img.src = url;
   });
+}
+// The in-page face tracker (MediaPipe, served from this server). null when this
+// browser cannot run it: the page then counts down for each photo instead.
+let trackerP = null;
+function loadTracker() {
+  if (!trackerP) trackerP = Promise.race([(async () => {
+    try {
+      const m = await import("/assets/mediapipe/vision_bundle.mjs");
+      const files = await m.FilesetResolver.forVisionTasks("/assets/mediapipe/wasm");
+      const make = delegate => m.FaceLandmarker.createFromOptions(files, {
+        baseOptions: { modelAssetPath: "/assets/mediapipe/face_landmarker.task", delegate }, runningMode: "VIDEO", numFaces: 1 });
+      let tr; try { tr = await make("GPU"); } catch { tr = await make("CPU"); }
+      track("tracker_ready");
+      return tr;
+    } catch (e) { track("tracker_failed", e?.message || e); return null; }
+  })(), new Promise(r => setTimeout(() => r(null), 12000))]);
+  return trackerP;
 }
 // The app can read a document's chip over NFC (GET eKYC SDK opens the page with ?nfc=1).
 const nfcApp = new URLSearchParams(location.search).get("nfc") === "1" && embedded();
@@ -393,9 +420,12 @@ function face() {
     show(h("div", { class: "frame" }, video, oval, cue, count));
     await video.play().catch(() => {});
     await new Promise(r => setTimeout(r, 600));
-    const shots = [];
+    let shots = [];
+    cue.textContent = t("gLoading");
+    const tracker = await loadTracker();
     try {
-      for (const c of cues) {
+      if (tracker) shots = await guided(tracker, video, oval, cue, count);
+      else for (const c of cues) {
         cue.textContent = t(c === "selfie" ? (three ? "still" : "selfieCue") : c);
         oval.classList.toggle("far", c === "portrait");
         for (let n = c === "portrait" ? 5 : 3; n > 0; n--) { count.textContent = n; await new Promise(r => setTimeout(r, 900)); }
@@ -405,6 +435,82 @@ function face() {
       }
     } finally { stream.getTracks().forEach(tr => tr.stop()); }
     upload(cues, shots);
+  }
+  // Live guidance: the face is tracked in the page (nothing is sent anywhere),
+  // each step says what to change, and the photo is taken by itself once the
+  // step is right and held. The server still decides from the photos.
+  async function guided(tracker, video, oval, cue, count) {
+    const limit = Math.min(60, Math.max(3, +new URLSearchParams(location.search).get("gt") || 25)) * 1000;
+    const bar = h("i"); oval.parentNode.append(h("div", { class: "hold" }, bar));
+    const shots = [];
+    let base = null, firstTurn = 0;
+    const measure = () => {
+      const r = tracker.detectForVideo(video, performance.now());
+      const lm = r.faceLandmarks?.[0];
+      if (!lm) return null;
+      const W = video.videoWidth, H = video.videoHeight, P = i => [lm[i].x * W, lm[i].y * H];
+      const e1 = P(33), e2 = P(263), n = P(1), m1 = P(61), m2 = P(291);
+      const eye = [(e1[0] + e2[0]) / 2, (e1[1] + e2[1]) / 2], mouth = [(m1[0] + m2[0]) / 2, (m1[1] + m2[1]) / 2];
+      const ax = [mouth[0] - eye[0], mouth[1] - eye[1]];
+      let x0 = 1, x1 = 0, y0 = 1, y1 = 0;
+      for (const p of lm) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+      return { yaw: (n[0] - eye[0]) / (Math.hypot(e2[0] - e1[0], e2[1] - e1[1]) || 1),
+               pitch: ((n[0] - eye[0]) * ax[0] + (n[1] - eye[1]) * ax[1]) / ((ax[0] * ax[0] + ax[1] * ax[1]) || 1),
+               w: x1 - x0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, bottom: y1 };
+    };
+    // what is wrong with this frame for this step (a hint key), or null when it is right
+    const wrong = (c, f) => {
+      if (!f) return "gNoFace";
+      const centred = Math.abs(f.cx - 0.5) < 0.16;
+      if (c === "selfie" || c === "center") {
+        if (f.w < 0.30) return "gCloser";
+        if (f.w > 0.66) return "gFurther";
+        if (!centred || Math.abs(f.cy - 0.48) > 0.17) return "gCentre";
+        return Math.abs(f.yaw) > 0.08 ? "gStraight" : null;
+      }
+      if (c === "portrait") {
+        if (f.w > base.w * 0.68) return "gFar";
+        if (!centred) return "gCentre";
+        if (f.bottom > 0.66) return "gShoulders";
+        return Math.abs(f.yaw) > 0.14 ? "gStraight" : null;
+      }
+      if (c === "up") return f.pitch - base.pitch <= -0.10 ? null : c;
+      if (c === "down") return f.pitch - base.pitch >= 0.10 ? null : c;
+      const turn = f.yaw - base.yaw;              // left / right: a clear turn; the second one the other way
+      return Math.abs(turn) >= 0.28 && (!firstTurn || three || turn * firstTurn < 0) ? null : c;
+    };
+    for (const c of cues) {
+      oval.classList.toggle("far", c === "portrait");
+      const need = c === "selfie" || c === "center" || c === "portrait" ? 700 : 300;   // ms the step must be held
+      const ask = t(c === "selfie" ? (three ? "still" : "selfieCue") : c), t0 = performance.now();
+      let good = 0, last = null, timedOut = false;
+      while (true) {
+        await new Promise(r => requestAnimationFrame(r));
+        const now = performance.now();
+        let f = null; try { f = measure(); } catch { f = null; }
+        const w = wrong(c, f);
+        if (!w) { if (!good) good = now; last = f; } else good = 0;
+        const held = good ? now - good : 0;
+        bar.style.width = Math.min(100, held / need * 100) + "%";
+        oval.className = "oval" + (c === "portrait" ? " far" : "") + (w ? (w === c ? "" : " bad") : " ok");
+        cue.className = "cue" + (w && w !== c ? " bad" : "");
+        cue.textContent = !w ? (need > 400 ? t("gHold") : ask) : w === c ? ask : t(w);
+        if (held >= need) break;
+        if (now - t0 > limit) { timedOut = true; break; }
+      }
+      if (timedOut) {     // could not get it right: take it anyway after a count, and let the server say
+        track("guided_timeout", c); cue.className = "cue"; cue.textContent = ask;
+        for (let n = 3; n > 0; n--) { count.textContent = n; await new Promise(r => setTimeout(r, 900)); }
+        count.textContent = "";
+      }
+      oval.classList.add("done");
+      shots.push(await frame(video));
+      if (c === "selfie") base = last || measure() || { yaw: 0, pitch: 0.5, w: 0.5 };
+      if ((c === "left" || c === "right") && last && !firstTurn) firstTurn = last.yaw - base.yaw;
+      bar.style.width = "0"; await new Promise(r => setTimeout(r, 450));
+    }
+    track("guided_done", cues.length);
+    return shots;
   }
   function frame(video) {
     const c = document.createElement("canvas");

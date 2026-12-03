@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse
 
 from . import service
@@ -83,6 +84,11 @@ def root():
     return RedirectResponse("/admin")
 
 
+# The in-page face tracker (MediaPipe, Apache-2.0), served from here so the
+# hosted page loads nothing from anywhere else.
+app.mount("/assets", StaticFiles(directory=STATIC / "vendor"), name="assets")
+
+
 @app.get("/v/{token}", include_in_schema=False)
 def hosted_page(token: str):  # noqa: ARG001 - the page reads the token from its own address
     """The hosted verification page a user is sent to."""
@@ -92,7 +98,7 @@ def hosted_page(token: str):  # noqa: ARG001 - the page reads the token from its
         "X-Robots-Tag": "noindex",
         "Permissions-Policy": "camera=(self)",
         "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
-                                   "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                                   "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; "
                                    "connect-src 'self'; frame-ancestors *",
     })
 
