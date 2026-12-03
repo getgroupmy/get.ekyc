@@ -211,3 +211,25 @@ def test_the_back_button_wait_is_set_per_app(client, app_key):
     v = client.post(BASE, json={"external_ref": "b3", "back_button_seconds": 0}, headers=key).json()
     assert v["back_button_seconds"] == 0 and info(v)["back_button_seconds"] == 0     # 0 is a real value, not "unset"
     assert client.put("/v1/settings", json={"back_button_seconds": 500}, headers=key).status_code == 422
+
+
+def test_the_apps_mode_wins_over_the_server_wide_switch(client, app_key, need_models, monkeypatch):
+    """The live server ran with EKYC_AUTO_APPROVE=false (the example file's value), which sent every
+    clean check to review before the app's mode was looked at: a MyKad with every check passed came
+    back manual_approval_required, with no auto_approval check. The switch is only the default now."""
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "auto_approve", False)
+    key, cid = app_key
+    assert client.get("/v1/settings", headers=key).json()["approval_mode"] == "manual"      # never chose: manual
+    v = _run(client, key, {"document_type": "vehicle_registration", "external_ref": "s1"}, _voc("WCC 3001"))
+    assert v["status"] == "review" and v["approval_mode"] == "manual" and _gate(v)["detail"]["missing"] == ["manual_mode"]
+    # asked for on the verification, as GET.ride does: honoured
+    v = _run(client, key, {"document_type": "vehicle_registration", "external_ref": "s2", "approval_mode": "standard"},
+             _voc("WCC 3002"))
+    assert v["status"] == "approved" and _gate(v)["status"] == "pass", v["reasons"]
+    v = _run(client, key, {"document_type": "vehicle_registration", "external_ref": "s3", "approval_mode": "strict"},
+             _voc("WCC 3003"))
+    assert v["status"] == "review" and _gate(v)["detail"]["missing"] == ["document_confirmed", "face_match", "liveness"]
+    # and the app's own setting
+    client.put("/v1/settings", json={"approval_mode": "standard"}, headers=key)
+    assert _run(client, key, {"document_type": "vehicle_registration", "external_ref": "s4"}, _voc("WCC 3004"))["status"] == "approved"

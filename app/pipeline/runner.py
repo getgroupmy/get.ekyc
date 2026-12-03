@@ -187,7 +187,10 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
         checks.append(liveness.active(frames, challenge, selfie_emb))
 
     checks.append(integrity.edited_check(media))
-    status, reasons = overall(checks, s.auto_approve)
+    # Whether a clean result is approved without a person is the app's approval mode (strict /
+    # standard / manual), decided just below; the server-wide EKYC_AUTO_APPROVE only sets the
+    # default mode for an app that never chose one (see default_approval_mode).
+    status, reasons = overall(checks, True)
     if status == "approved":
         gate = auto_approval(checks, doc.extracted, approval)
         checks.append(gate)

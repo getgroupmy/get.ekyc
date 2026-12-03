@@ -22,7 +22,9 @@ class Settings(BaseSettings):
     database_url: str = ""  # default: sqlite file inside data_dir
 
     # --- decision policy --------------------------------------------------
-    auto_approve: bool = True  # False => every clean result still goes to manual review
+    # The approval mode of an app that never chose one: true = "strict", false = "manual". An app's own
+    # mode (console Settings, PUT /v1/settings) or a verification's approval_mode always wins over this.
+    auto_approve: bool = True
     min_age: int = 18
     face_match_threshold: float = 0.363  # SFace cosine similarity; >= is a match
     face_review_threshold: float = 0.25  # between review and match => manual review

@@ -182,6 +182,11 @@ def _duplicates(db: Session, v: Verification, embedding: np.ndarray | None, doc_
     return check("duplicate", PASS)
 
 
+def default_approval_mode() -> str:
+    """For an app (or an old verification) with no approval mode of its own."""
+    return "strict" if get_settings().auto_approve else "manual"
+
+
 def enrolled_verification(db: Session, client_id: str, external_ref: str | None) -> Verification | None:
     """The person's latest approved IDENTITY verification with a face. A
     selfie-only check never enrols anyone: it has no document behind it."""
@@ -216,7 +221,7 @@ def _process(verification_id: str) -> None:
         media = {m.kind: storage.load(m.path, m.id) for m in v.media}
         enrolled = enrolled_face(db, v.client_id, v.external_ref) if v.document_type == "selfie" else None
         args = (v.document_type, v.country, v.claimed, v.liveness_challenge if v.require_liveness else None, enrolled,
-                v.approval_mode or "strict")
+                v.approval_mode or default_approval_mode())
 
     error = None
     outcome = None

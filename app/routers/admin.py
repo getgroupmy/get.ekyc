@@ -49,7 +49,7 @@ def _verification_for(db: Session, ctx: Ctx, vid: str) -> Verification:
 def _client_out(c: ApiClient) -> dict:
     return {"id": c.id, "name": c.name, "key_prefix": c.key_prefix, "webhook_url": c.webhook_url,
             "active": c.active, "created_by": c.created_by, "created_at": c.created_at.isoformat() + "Z",
-            "approval_mode": c.approval_mode or "strict", "test_approval_mode": c.test_approval_mode or "same",
+            "approval_mode": c.approval_mode or service.default_approval_mode(), "test_approval_mode": c.test_approval_mode or "same",
             "test_skip_duplicates": bool(c.test_skip_duplicates), "duplicate_face": c.duplicate_face or "review",
             "allow_gallery": c.allow_gallery is not False,
             "back_button_seconds": 10 if c.back_button_seconds is None else c.back_button_seconds}

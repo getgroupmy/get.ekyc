@@ -70,7 +70,7 @@ def create(body: CreateVerification, request: Request, client: ApiClient = Depen
         claimed=body.claimed.model_dump(mode="json", exclude_none=True) if body.claimed else None,
         is_test=body.test,
         approval_mode=(body.approval_mode or (client.test_approval_mode if body.test else None)
-                       or client.approval_mode or "strict"),
+                       or client.approval_mode or service.default_approval_mode()),
         duplicate_face=body.duplicate_face or client.duplicate_face or "review",
         allow_gallery=body.allow_gallery if body.allow_gallery is not None else client.allow_gallery is not False,
         theme=body.theme if body.theme in ("light", "dark") else None,

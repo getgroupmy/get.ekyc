@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
+from .config import get_settings as _settings
 from .db import Verification
 from .reasons import describe
 
@@ -114,7 +115,7 @@ def verification_out(v: Verification, required: list[str], *, admin: bool = Fals
         "liveness_challenge": v.liveness_challenge if v.require_liveness else None,
         "liveness_mode": (("three_step" if "portrait" in (v.liveness_challenge or []) else "turns")
                           if v.require_liveness and v.liveness_challenge else None),
-        "approval_mode": v.approval_mode or "strict",
+        "approval_mode": v.approval_mode or ("strict" if _settings().auto_approve else "manual"),
         "duplicate_face": v.duplicate_face or "review",
         "allow_gallery": v.allow_gallery is not False,
         "back_button_seconds": 10 if v.back_button_seconds is None else v.back_button_seconds,

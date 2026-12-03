@@ -17,7 +17,8 @@ Mode = Literal["strict", "standard", "manual"]
 
 
 def settings_out(c: ApiClient) -> dict:
-    mode = c.approval_mode or "strict"
+    from ..service import default_approval_mode
+    mode = c.approval_mode or default_approval_mode()
     return {"approval_mode": mode, "test_approval_mode": c.test_approval_mode or mode,
             "test_follows_live": c.test_approval_mode is None,
             "test_skip_duplicates": bool(c.test_skip_duplicates),
