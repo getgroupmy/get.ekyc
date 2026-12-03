@@ -372,6 +372,11 @@ async function verifyEkycWebhook(secret: string, ts: string, raw: string, sig: s
 curl -s -X DELETE BASE/v1/verifications/$ID -H "X-API-Key: $EKYC_KEY"   # erases images and personal data</code></pre>
   <p><b>Download a photo of your own verification</b> (for example to keep the ID image with your user):</p>
   <pre><code>curl -s BASE/v1/verifications/$ID/media/document_front -H "X-API-Key: $EKYC_KEY" -o front.jpg</code></pre>
+  <h3>Close a verification your app dropped</h3>
+  <p>When your app stops a sign-up on a result that is waiting for a person (for example a duplicate ID), tell get.ekyc so it leaves the review queue:</p>
+  <pre><code>curl -s -X POST BASE/v1/verifications/$ID/close -H "X-API-Key: $EKYC_KEY" -H "Content-Type: application/json" \
+  -d '{"reason": "duplicate ID: sign-up stopped"}'</code></pre>
+  <p class="mute">Only a verification in <code>review</code> can be closed (409 otherwise; closing it twice is fine). It becomes <code>rejected</code>, <code>decided_by: "client"</code>, with <code>closed_by_client</code> added to its reasons; photos and details are kept for the record and no webhook is sent. A closed verification no longer counts in duplicate checks, so to keep an ID blocked rely on your own rule, or leave it in review. To forget a verification altogether use <code>DELETE</code>.</p>
 </section>
 
 <section id="rules">

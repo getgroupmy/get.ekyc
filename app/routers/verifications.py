@@ -226,6 +226,33 @@ def start_processing(db: Session, v: Verification, actor: str, background: Backg
     return verification_out(v, service.required_media(v))
 
 
+class CloseIn(BaseModel):
+    reason: str | None = Field(default=None, max_length=200,
+                               description="Why your app dropped it, for the reviewer (e.g. 'duplicate ID: sign-up stopped')")
+
+
+@router.post("/{vid}/close")
+def close(vid: str, body: CloseIn | None = None, client: ApiClient = Depends(require_client),
+          db: Session = Depends(get_db)):
+    """Your app dropped a verification that is waiting for a person (e.g. it
+    stopped the sign-up on a duplicate ID): mark it rejected so it leaves the
+    review queue. Everything is kept (unlike DELETE), its reasons stay, and
+    "closed_by_client" is added. Only a verification in "review" can be closed;
+    closing one you already closed is fine. No webhook is sent: you did it."""
+    v = _get(db, client, vid)
+    if v.status == "rejected" and v.decided_by == "client":
+        return verification_out(v, service.required_media(v))
+    if v.status != "review":
+        raise HTTPException(409, f"only a verification in 'review' can be closed; this one is '{v.status}'")
+    v.status = "rejected"
+    v.decided_by = "client"
+    v.reasons = [*(v.reasons or []), "closed_by_client"]
+    v.review_note = (body.reason.strip() if body and body.reason else None) or v.review_note
+    v.completed_at = utcnow()
+    audit(db, f"client:{client.id}", "verification.closed_by_client", v.id, v.review_note)
+    return verification_out(v, service.required_media(v))
+
+
 @router.delete("/{vid}", status_code=204)
 def delete(vid: str, client: ApiClient = Depends(require_client), db: Session = Depends(get_db)):
     v = _get(db, client, vid)

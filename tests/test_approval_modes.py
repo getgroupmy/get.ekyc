@@ -116,3 +116,32 @@ def test_test_runs_can_skip_the_duplicate_check(client, app_key, need_models):
     finally:
         for v in made:
             client.delete(f"/admin/api/verifications/{v['id']}", headers=ADMIN)
+
+
+def test_the_app_closes_a_verification_it_dropped(client, app_key, need_models):
+    key, _ = app_key
+    files = {"document_front": synth.passport_image(synth.td3_lines(number="Q88888888"), synth.face_bgr()),
+             "selfie": synth.jpeg(synth.selfie())}
+    client.put("/v1/settings", json={"approval_mode": "standard"}, headers=key)
+    a = _run(client, key, {"document_type": "passport", "external_ref": "first"}, files)
+    b = _run(client, key, {"document_type": "passport", "external_ref": "second"}, files)
+    try:
+        assert a["status"] == "approved" and b["status"] == "review" and "duplicate_document" in b["reasons"]
+        assert client.post(f"{BASE}/{a['id']}/close", headers=key).status_code == 409  # only one waiting for a person
+        r = client.post(f"{BASE}/{b['id']}/close", json={"reason": "duplicate ID: sign-up stopped"}, headers=key)
+        out = r.json()
+        assert r.status_code == 200 and out["status"] == "rejected" and out["decided_by"] == "client"
+        assert out["reasons"][-1] == "closed_by_client" and "duplicate_document" in out["reasons"]
+        assert out["result"]["extracted"]["document_number"] == "Q88888888"  # kept, unlike DELETE
+        assert client.post(f"{BASE}/{b['id']}/close", headers=key).status_code == 200  # again: fine
+        adm = client.get(f"/admin/api/verifications/{b['id']}", headers=ADMIN).json()
+        assert adm["review_note"] == "duplicate ID: sign-up stopped"
+        queue = client.get("/admin/api/verifications?status=review", headers=ADMIN).json()["items"]
+        assert all(v["id"] != b["id"] for v in queue)
+        # another app's key cannot close it
+        other = client.post("/admin/api/clients", json={"name": "other-app"}, headers=ADMIN).json()
+        assert client.post(f"{BASE}/{a['id']}/close", headers={"X-API-Key": other["api_key"]}).status_code == 404
+        client.delete(f"/admin/api/clients/{other['id']}", headers=ADMIN)
+    finally:
+        for v in (a, b):
+            client.delete(f"{BASE}/{v['id']}", headers=key)
