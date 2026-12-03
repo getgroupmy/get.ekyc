@@ -210,7 +210,8 @@ def _process(verification_id: str) -> None:
             return
         media = {m.kind: storage.load(m.path, m.id) for m in v.media}
         enrolled = enrolled_face(db, v.client_id, v.external_ref) if v.document_type == "selfie" else None
-        args = (v.document_type, v.country, v.claimed, v.liveness_challenge if v.require_liveness else None, enrolled)
+        args = (v.document_type, v.country, v.claimed, v.liveness_challenge if v.require_liveness else None, enrolled,
+                v.approval_mode or "strict")
 
     error = None
     outcome = None

@@ -57,7 +57,7 @@
 <nav>
   <a href="#overview">Overview</a><a href="#hosted">Hosted page (recommended)</a><a href="#mobile">Mobile apps: 3 modes</a><a href="#key">1 · Get an API key</a><a href="#create">2 · Create a verification</a>
   <a href="#upload">3 · Upload the photos</a><a href="#submit">4 · Submit</a><a href="#result">5 · Get the result</a>
-  <a href="#webhooks">Webhooks</a><a href="#types">Document types</a><a href="#liveness">Liveness capture</a>
+  <a href="#approval">Auto-approval</a><a href="#webhooks">Webhooks</a><a href="#types">Document types</a><a href="#liveness">Liveness capture</a>
   <a href="#fields">What comes back</a><a href="#reasons">Reason codes</a><a href="#more">Other calls</a>
   <a href="#rules">Rules &amp; limits</a><a href="#errors">Errors</a>
 </nav>
@@ -186,6 +186,7 @@ v = httpx.post(f"{BASE}/v1/verifications", headers=headers, json={
     <tr><td><code>external_ref</code></td><td>recommended</td><td>Your user id (max 200 chars).</td></tr>
     <tr><td><code>claimed</code></td><td>no</td><td>What the user typed: <code>full_name</code>, <code>document_number</code> (IC or the document's own number, dashes optional), <code>date_of_birth</code> (YYYY-MM-DD), <code>address</code>, <code>plate</code> (vehicle documents). Each is checked against the document.</td></tr>
     <tr><td><code>require_liveness</code></td><td>no</td><td>Default <span id="livDefault"></span>. Asks for the 3 head-turn frames (identity documents only).</td></tr>
+    <tr><td><code>approval_mode</code></td><td>no</td><td><code>strict</code>, <code>standard</code> or <code>manual</code> for this verification. Default: your app's setting, see <a href="#approval">Auto-approval</a>.</td></tr>
     <tr><td><code>liveness_mode</code></td><td>no</td><td><code>turns</code> (default) or <code>three_step</code>: a still selfie, one random move and a step-back portrait. See <a href="#liveness">Liveness capture</a>.</td></tr>
     <tr><td><code>consent</code></td><td>yes, for people</td><td><code>{version, accepted_at, text_sha256?}</code> of the consent notice the user accepted. PDPA requires explicit consent for biometrics.</td></tr>
     <tr><td><code>test</code></td><td>no</td><td><code>true</code> for test runs: never counted as duplicates, deleted after <span class="testHours"></span> hours.</td></tr>
@@ -245,6 +246,21 @@ await req.send();</code></pre>
     <tr><td class="bad"><code>rejected</code></td><td>A check failed</td><td>Show <code>reason_details[].message</code>; offer a retake when the reason is about photo quality</td></tr>
   </tbody></table>
   <p>Every answer carries <code>reasons</code> (codes) and <code>reason_details</code> (code + a message you can show the user).</p>
+</section>
+
+<section id="approval">
+  <h2>Auto-approval: your app decides</h2>
+  <p>When get.ekyc approves on its own is your app's setting, changed with your API key; test runs can have their own.</p>
+  <table><thead><tr><th>Mode</th><th>Approved without a person when</th></tr></thead><tbody>
+    <tr><td><code>strict</code> (default)</td><td>The document is confirmed by the machine (a MyKad's validated number, a passport's or MRZ card's check digits, an authentic chip), the selfie matches and the liveness passed.</td></tr>
+    <tr><td><code>standard</code></td><td>Every check is clean, whatever the document: a readable driving licence, foreign ID or vehicle paper is approved too.</td></tr>
+    <tr><td><code>manual</code></td><td>Never: every clean result is <code>review</code>.</td></tr>
+  </tbody></table>
+  <p>In every mode a failed check rejects, and a check that needs a person (a duplicate document or face, a sanctions match, an unclear face match, a liveness step not followed, an edited image…) is <code>review</code>.</p>
+  <pre><code>curl -s BASE/v1/settings -H "X-API-Key: $EKYC_KEY"
+curl -s -X PUT BASE/v1/settings -H "X-API-Key: $EKYC_KEY" -H "Content-Type: application/json" \
+  -d '{"approval_mode": "strict", "test_approval_mode": "standard"}'   # "same": tests follow approval_mode</code></pre>
+  <p class="mute">Applies to verifications created from then on. One verification can choose its own with <code>approval_mode</code> when it is created; each result says which rule was used (<code>approval_mode</code>, and the <code>auto_approval</code> check). The console's API clients page shows and sets it too.</p>
 </section>
 
 <section id="webhooks">

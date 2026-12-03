@@ -80,7 +80,7 @@ class Outcome:
 
 
 def run(media: dict[str, bytes], document_type: str, country: str | None, claimed: dict | None,
-        challenge: list[str] | None, enrolled: np.ndarray | None = None) -> Outcome:
+        challenge: list[str] | None, enrolled: np.ndarray | None = None, approval: str = "strict") -> Outcome:
     """`enrolled`: for document_type "selfie" (no document), the face from the
     person's latest approved identity verification, to match the selfie against."""
     s = get_settings()
@@ -182,7 +182,7 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
     checks.append(integrity.edited_check(media))
     status, reasons = overall(checks, s.auto_approve)
     if status == "approved":
-        gate = auto_approval(checks, doc.extracted)
+        gate = auto_approval(checks, doc.extracted, approval)
         checks.append(gate)
         if gate["status"] != PASS:
             status, reasons = "review", [gate["code"]]

@@ -1,0 +1,90 @@
+"""Auto-approval the connected app controls: its default, its default for test
+runs, and per verification."""
+import pytest
+
+from tests import synth
+from tests.conftest import ADMIN
+from tests.test_api import BASE, _run
+from tests.test_three_step import _no_leftover_faces  # noqa: F401  (same clean start)
+
+
+def _voc(plate):
+    # the synthetic gerans look alike: forget earlier photos so they do not read as one reused image
+    from sqlalchemy import update
+
+    from app.db import Media, session_scope
+    with session_scope() as db:
+        db.execute(update(Media).values(phash=None))
+    return {"document_front": synth.card_image(None, ["SIJIL PEMILIKAN KENDERAAN", f"No. Pendaftaran: {plate}",
+                                                      "Tahun Dibuat: 2019"])}
+
+
+def _gate(v):
+    return next((c for c in v["result"]["checks"] if c["name"] == "auto_approval"), None)
+
+
+@pytest.fixture
+def app_key(client):
+    c = client.post("/admin/api/clients", json={"name": "modes-app"}, headers=ADMIN).json()
+    yield {"X-API-Key": c["api_key"]}, c["id"]
+    client.delete(f"/admin/api/clients/{c['id']}", headers=ADMIN)
+
+
+def test_the_app_turns_auto_approval_on_for_itself(client, app_key, need_models):
+    key, cid = app_key
+    s = client.get("/v1/settings", headers=key).json()
+    assert s["approval_mode"] == "strict" and s["test_approval_mode"] == "strict" and s["test_follows_live"]
+    body = {"document_type": "vehicle_registration"}
+
+    v = _run(client, key, {**body, "external_ref": "m1"}, _voc("WAA 1001"))  # strict: a geran is never confirmed
+    assert v["status"] == "review" and v["approval_mode"] == "strict" and v["reasons"] == ["manual_approval_required"]
+
+    # per verification
+    v = _run(client, key, {**body, "external_ref": "m2", "approval_mode": "standard"}, _voc("WAA 1002"))
+    assert v["status"] == "approved" and _gate(v)["detail"]["mode"] == "standard", v["reasons"]
+
+    # the app's own default, for test runs only
+    s = client.put("/v1/settings", json={"test_approval_mode": "standard"}, headers=key).json()
+    assert s["approval_mode"] == "strict" and s["test_approval_mode"] == "standard" and not s["test_follows_live"]
+    assert _run(client, key, {**body, "external_ref": "m3", "test": True}, _voc("WAA 1003"))["status"] == "approved"
+    assert _run(client, key, {**body, "external_ref": "m4"}, _voc("WAA 1004"))["status"] == "review"
+
+    # ...and for everything; "same" makes tests follow it again
+    client.put("/v1/settings", json={"approval_mode": "standard", "test_approval_mode": "same"}, headers=key)
+    assert _run(client, key, {**body, "external_ref": "m5"}, _voc("WAA 1005"))["status"] == "approved"
+    # a verification can still ask for the strict rule, or for a person
+    assert _run(client, key, {**body, "external_ref": "m6", "approval_mode": "strict"}, _voc("WAA 1006"))["status"] == "review"
+    v = _run(client, key, {**body, "external_ref": "m7", "approval_mode": "manual"}, _voc("WAA 1007"))
+    assert v["status"] == "review" and _gate(v)["detail"]["missing"] == ["manual_mode"]
+
+    assert client.put("/v1/settings", json={"approval_mode": "always"}, headers=key).status_code == 422
+    assert client.get("/v1/settings").status_code == 401
+
+
+def test_standard_never_approves_past_a_check_that_needs_a_person(client, app_key, need_models):
+    key, _ = app_key
+    client.put("/v1/settings", json={"approval_mode": "standard"}, headers=key)
+    files = {"document_front": synth.passport_image(synth.td3_lines(number="D55555555"), synth.face_bgr()),
+             "selfie": synth.jpeg(synth.selfie())}
+    a = _run(client, key, {"document_type": "passport", "external_ref": "owner-a"}, files)
+    assert a["status"] == "approved", a["reasons"]
+    # the same passport under another user is still a duplicate for a person to look at
+    b = _run(client, key, {"document_type": "passport", "external_ref": "owner-b"}, files)
+    assert b["status"] == "review" and "duplicate_document" in b["reasons"]
+    for v in (a, b):
+        client.delete(f"{BASE}/{v['id']}", headers=key)
+    # and a failed check still rejects
+    doc = synth.passport_image(synth.td3_lines(number="E22222222", expiry="200101"), synth.face_bgr())
+    r = _run(client, key, {"document_type": "passport", "external_ref": "exp"},
+             {"document_front": doc, "selfie": synth.jpeg(synth.selfie())})
+    assert r["status"] == "rejected" and "document_expired" in r["reasons"]
+
+
+def test_the_console_shows_and_sets_it(client, app_key):
+    key, cid = app_key
+    r = client.put(f"/admin/api/clients/{cid}/approval", json={"approval_mode": "manual", "test_approval_mode": "standard"},
+                   headers=ADMIN).json()
+    assert r["approval_mode"] == "manual" and r["test_approval_mode"] == "standard"
+    row = next(c for c in client.get("/admin/api/clients", headers=ADMIN).json()["items"] if c["id"] == cid)
+    assert row["approval_mode"] == "manual" and row["test_approval_mode"] == "standard"
+    assert client.get("/v1/settings", headers=key).json()["approval_mode"] == "manual"

@@ -48,7 +48,8 @@ def _verification_for(db: Session, ctx: Ctx, vid: str) -> Verification:
 
 def _client_out(c: ApiClient) -> dict:
     return {"id": c.id, "name": c.name, "key_prefix": c.key_prefix, "webhook_url": c.webhook_url,
-            "active": c.active, "created_by": c.created_by, "created_at": c.created_at.isoformat() + "Z"}
+            "active": c.active, "created_by": c.created_by, "created_at": c.created_at.isoformat() + "Z",
+            "approval_mode": c.approval_mode or "strict", "test_approval_mode": c.test_approval_mode or "same"}
 
 
 @router.post("/clients", status_code=201)
@@ -92,6 +93,14 @@ def list_clients(db: Session = Depends(get_db), ctx: Ctx = Depends(need("clients
         u = usage.get(c.id, empty)
         items.append({**_client_out(c), **u, "deletable": not c.active and u["uses"] == 0 and u["tests"] == 0})
     return {"items": items, "can_manage": ctx.can("clients.manage")}
+
+
+@router.put("/clients/{cid}/approval")
+def set_approval(cid: str, body: dict, db: Session = Depends(get_db), ctx: Ctx = Depends(need("clients.manage"))):
+    """When get.ekyc approves on its own for this client (the app can also set it itself: PUT /v1/settings)."""
+    from .settings import SettingsIn, apply
+    c = _client_for(db, ctx, cid)
+    return apply(db, c, SettingsIn(**body), ctx.actor)
 
 
 class WebhookChange(BaseModel):

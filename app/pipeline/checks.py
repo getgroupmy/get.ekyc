@@ -25,7 +25,26 @@ def overall(checks: list[dict], auto_approve: bool) -> tuple[str, list[str]]:
 CONFIRMABLE = {"mykad": ("national_id",), "mrz": ("passport", "national_id", "residence_permit")}
 
 
-def auto_approval(checks: list[dict], extracted: dict) -> dict:
+# When get.ekyc approves on its own, chosen by the connected app (its default,
+# its default for test runs, or per verification). Whatever the mode, a failed
+# check rejects and a check that needs a person (a duplicate, a sanctions match,
+# an unclear face, a liveness step not followed…) goes to review.
+#   strict    only a document the machine confirmed + matching face + liveness (the default)
+#   standard  every check clean, whatever the document: a readable licence or
+#             foreign ID with a matching face is approved too
+#   manual    never: every clean result waits for a person
+APPROVAL_MODES = ("strict", "standard", "manual")
+
+
+def auto_approval(checks: list[dict], extracted: dict, mode: str = "strict") -> dict:
+    if mode == "manual":
+        return check("auto_approval", REVIEW, "manual_approval_required", mode=mode, missing=["manual_mode"])
+    if mode == "standard":
+        return check("auto_approval", PASS, mode=mode, confirmed_by="all_checks_clean")
+    return _strict(checks, extracted)
+
+
+def _strict(checks: list[dict], extracted: dict) -> dict:
     """What an approval without a person needs: the document's details
     confirmed, the selfie matching its photo, and the head-turn liveness passed.
     Anything else goes to a person, however clean it looks."""

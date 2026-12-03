@@ -69,6 +69,8 @@ def create(body: CreateVerification, request: Request, client: ApiClient = Depen
         require_liveness=live, liveness_challenge=liveness.new_challenge(mode) if live else None,
         claimed=body.claimed.model_dump(mode="json", exclude_none=True) if body.claimed else None,
         is_test=body.test,
+        approval_mode=(body.approval_mode or (client.test_approval_mode if body.test else None)
+                       or client.approval_mode or "strict"),
         consent=body.consent.model_dump(mode="json") if body.consent else None,
         redirect_url=body.redirect_url, created_at=utcnow(),
     )

@@ -1,0 +1,53 @@
+"""A connected app's own settings, changed with its API key: when get.ekyc
+approves on its own, for real checks and for test runs."""
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from ..auth import require_client
+from ..db import ApiClient, audit, get_db
+
+router = APIRouter(prefix="/v1/settings", tags=["settings"])
+
+Mode = Literal["strict", "standard", "manual"]
+
+
+def settings_out(c: ApiClient) -> dict:
+    mode = c.approval_mode or "strict"
+    return {"approval_mode": mode, "test_approval_mode": c.test_approval_mode or mode,
+            "test_follows_live": c.test_approval_mode is None,
+            "modes": {"strict": "Approve only a machine-confirmed document (MyKad number, passport / MRZ check "
+                                "digits, authentic chip) with a matching face and liveness",
+                      "standard": "Approve whenever every check is clean, whatever the document",
+                      "manual": "Never approve automatically: a person decides"}}
+
+
+class SettingsIn(BaseModel):
+    approval_mode: Mode | None = None
+    test_approval_mode: Mode | Literal["same"] | None = None  # "same": test runs follow approval_mode
+
+
+def apply(db: Session, c: ApiClient, body: SettingsIn, actor: str) -> dict:
+    if body.approval_mode is not None:
+        c.approval_mode = body.approval_mode
+    if body.test_approval_mode is not None:
+        c.test_approval_mode = None if body.test_approval_mode == "same" else body.test_approval_mode
+    audit(db, actor, "client.approval_mode", detail=f"{c.name}: live {c.approval_mode or 'strict'}, "
+                                                    f"test {c.test_approval_mode or 'same'}")
+    return settings_out(c)
+
+
+@router.get("")
+def read(client: ApiClient = Depends(require_client)):
+    return settings_out(client)
+
+
+@router.put("")
+def change(body: SettingsIn, client: ApiClient = Depends(require_client), db: Session = Depends(get_db)):
+    """Applies to verifications created from now on; one verification can still
+    choose its own with approval_mode when it is created."""
+    return apply(db, client, body, f"client:{client.id}")

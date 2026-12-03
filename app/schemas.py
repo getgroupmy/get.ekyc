@@ -44,6 +44,11 @@ class CreateVerification(BaseModel):
         description="turns (default): look straight, left and right. three_step: a still selfie, one random "
                     "move (up / down / left / right) and a step-back face-and-shoulders portrait, which you "
                     "can download as media kind 'portrait'. Always three_step for document_type 'selfie'.")
+    approval_mode: Literal["strict", "standard", "manual"] | None = Field(
+        default=None,
+        description="When get.ekyc approves on its own, for this verification: strict (only a machine-confirmed "
+                    "document + face + liveness), standard (every check clean) or manual (never). Default: your "
+                    "client's setting (PUT /v1/settings), which starts as strict.")
     test: bool = Field(default=False, description="A test run: never used for duplicates, deleted after 48 h")
     consent: Consent | None = None
     redirect_url: str | None = Field(
@@ -91,6 +96,7 @@ def verification_out(v: Verification, required: list[str], *, admin: bool = Fals
         "liveness_challenge": v.liveness_challenge if v.require_liveness else None,
         "liveness_mode": (("three_step" if "portrait" in (v.liveness_challenge or []) else "turns")
                           if v.require_liveness and v.liveness_challenge else None),
+        "approval_mode": v.approval_mode or "strict",
         "required_media": required,
         "uploaded_media": sorted(m.kind for m in v.media),
         "reasons": v.reasons or [],

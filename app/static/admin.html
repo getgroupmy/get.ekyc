@@ -502,13 +502,15 @@ async function loadClients() {
   const list = await json("/clients");
   $("newclient").classList.toggle("hide", !list.can_manage);
   $("crows").replaceChildren(...list.items.map(c => h("tr", {},
-    h("td", { class: "nowrap" }, c.name, h("div", { class: "mute" }, "by " + (c.created_by || "—"))), h("td", { class: "key" }, c.key_prefix + "…"), h("td", { class: "hook" }, c.webhook_url || "—"),
+    h("td", { class: "nowrap" }, c.name, h("div", { class: "mute" }, "by " + (c.created_by || "—")),
+      h("div", { class: "mute" }, `auto-approve: ${c.approval_mode}` + (c.test_approval_mode !== "same" ? ` · tests: ${c.test_approval_mode}` : ""))), h("td", { class: "key" }, c.key_prefix + "…"), h("td", { class: "hook" }, c.webhook_url || "—"),
     h("td", {}, h("span", { class: "pill " + (c.active ? "approved" : "rejected") }, c.active ? "active" : "revoked")),
     h("td", {}, String(c.uses)), h("td", { class: "approved" }, String(c.approved)), h("td", { class: "rejected" }, String(c.rejected)),
     h("td", { class: "review" }, String(c.review)), h("td", { class: "mute" }, String(c.tests)),
     h("td", {}, !list.can_manage ? "" : c.active
       ? h("span", { class: "acts" },
           h("button", { class: "btn", onclick: () => editWebhook(c) }, "Webhook"),
+          h("button", { class: "btn", onclick: () => editApproval(c) }, "Approval"),
           h("button", { class: "btn danger", onclick: async () => { if (confirm(`Revoke the key for ${c.name} (${c.key_prefix}…)?`)) { await api("/clients/" + c.id, { method: "DELETE" }); loadClients(); } } }, "Revoke"))
       : c.deletable
         ? h("button", { class: "btn danger", onclick: async () => { if (confirm(`Delete the unused key ${c.key_prefix}… permanently?`)) { await api(`/clients/${c.id}/permanent`, { method: "DELETE" }); loadClients(); } } }, "Delete")
@@ -525,6 +527,18 @@ async function loadSdks() {
         document.body.append(a); a.click(); a.remove();
       } }, "Download") : h("span", { class: "mute" }, "not on this server"))));
   } catch { $("sdkcard").classList.add("hide"); }
+}
+// When get.ekyc approves on its own for this app (the app can also set it itself: PUT /v1/settings).
+async function editApproval(c) {
+  const about = "strict = only a confirmed MyKad / passport + face + liveness\nstandard = every check clean, whatever the document\nmanual = never, a person decides";
+  const live = (prompt(`Auto-approval for ${c.name}: strict, standard or manual\n\n${about}`, c.approval_mode) || "").trim().toLowerCase();
+  if (!live) return;
+  const test = (prompt(`…and for ${c.name}'s TEST runs: same, strict, standard or manual`, c.test_approval_mode) || "").trim().toLowerCase();
+  if (!test) return;
+  try {
+    await api(`/clients/${c.id}/approval`, { method: "PUT", body: JSON.stringify({ approval_mode: live, test_approval_mode: test }) });
+    loadClients();
+  } catch (e) { alert("Not saved: use strict, standard or manual (and same for tests).\n" + e.message); }
 }
 async function editWebhook(c) {
   const url = prompt(`Webhook address for ${c.name} (https://…). Leave empty to remove it.`, c.webhook_url || "");

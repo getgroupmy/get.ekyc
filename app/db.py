@@ -54,6 +54,9 @@ class ApiClient(Base):
     webhook_url: Mapped[str | None] = mapped_column(String(500))
     webhook_secret: Mapped[str | None] = mapped_column(EncryptedBytes)
     created_by: Mapped[str | None] = mapped_column(String(60), index=True)  # console user ("token" = admin token)
+    # When get.ekyc approves on its own (see pipeline/checks.py APPROVAL_MODES); None = "strict".
+    approval_mode: Mapped[str | None] = mapped_column(String(20))
+    test_approval_mode: Mapped[str | None] = mapped_column(String(20))  # for test runs; None = same as approval_mode
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -83,6 +86,7 @@ class Verification(Base):
     consent: Mapped[dict | None] = mapped_column(JSON)  # {"version", "accepted_at", "text_sha256"} as the app sent it
     hosted_token_hash: Mapped[str | None] = mapped_column(String(64), index=True)  # the hosted link's secret, hashed
     redirect_url: Mapped[str | None] = mapped_column(String(500))  # where the hosted page sends the user back
+    approval_mode: Mapped[str | None] = mapped_column(String(20))  # as resolved when created; None = "strict"
 
     client: Mapped[ApiClient] = relationship()
     media: Mapped[list["Media"]] = relationship(back_populates="verification", cascade="all, delete-orphan")
@@ -192,6 +196,11 @@ def _migrate(engine) -> None:  # noqa: ANN001
         if "role" not in admin_cols:
             # users created before roles existed keep full access
             conn.execute(text("ALTER TABLE admin_users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'owner'"))
+        if "approval_mode" not in client_cols:
+            conn.execute(text("ALTER TABLE api_clients ADD COLUMN approval_mode VARCHAR(20)"))
+            conn.execute(text("ALTER TABLE api_clients ADD COLUMN test_approval_mode VARCHAR(20)"))
+        if "approval_mode" not in cols:
+            conn.execute(text("ALTER TABLE verifications ADD COLUMN approval_mode VARCHAR(20)"))
         if "consent" not in cols:
             conn.execute(text("ALTER TABLE verifications ADD COLUMN consent JSON"))
         audit_cols = {c["name"] for c in inspect(engine).get_columns("audit_log")}
