@@ -21,6 +21,7 @@ def settings_out(c: ApiClient) -> dict:
     return {"approval_mode": mode, "test_approval_mode": c.test_approval_mode or mode,
             "test_follows_live": c.test_approval_mode is None,
             "test_skip_duplicates": bool(c.test_skip_duplicates),
+            "duplicate_face": c.duplicate_face or "review",
             "modes": {"strict": "Approve only a machine-confirmed document (MyKad number, passport / MRZ check "
                                 "digits, authentic chip) with a matching face and liveness",
                       "standard": "Approve whenever every check is clean, whatever the document",
@@ -33,6 +34,8 @@ class SettingsIn(BaseModel):
     # Test runs only: skip the duplicate document / face / reused photo check, so one
     # tester can register many test accounts with one ID. Real checks are never skipped.
     test_skip_duplicates: bool | None = None
+    # The same face already on another of your users: "review" (a person decides) or "reject".
+    duplicate_face: Literal["review", "reject"] | None = None
 
 
 def apply(db: Session, c: ApiClient, body: SettingsIn, actor: str) -> dict:
@@ -40,11 +43,14 @@ def apply(db: Session, c: ApiClient, body: SettingsIn, actor: str) -> dict:
         c.approval_mode = body.approval_mode
     if body.test_approval_mode is not None:
         c.test_approval_mode = None if body.test_approval_mode == "same" else body.test_approval_mode
+    if body.duplicate_face is not None:
+        c.duplicate_face = body.duplicate_face
     if body.test_skip_duplicates is not None:
         c.test_skip_duplicates = body.test_skip_duplicates
     audit(db, actor, "client.approval_mode", detail=f"{c.name}: live {c.approval_mode or 'strict'}, "
                                                     f"test {c.test_approval_mode or 'same'}, "
-                                                    f"test duplicates {'off' if c.test_skip_duplicates else 'on'}")
+                                                    f"test duplicates {'off' if c.test_skip_duplicates else 'on'}, "
+                                                    f"same face elsewhere {c.duplicate_face or 'review'}")
     return settings_out(c)
 
 

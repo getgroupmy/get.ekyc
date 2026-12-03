@@ -143,6 +143,7 @@ def _duplicates(db: Session, v: Verification, embedding: np.ndarray | None, doc_
                                    Verification.status.in_(("approved", "review")),
                                    Verification.is_test.is_(bool(v.is_test)))
     hits: list[str] = []
+    face_hits: list[str] = []  # the same face on another user's APPROVED verification (same document or not)
     code = None
     for other in db.scalars(q):
         if v.external_ref and other.external_ref == v.external_ref:
@@ -154,8 +155,12 @@ def _duplicates(db: Session, v: Verification, embedding: np.ndarray | None, doc_
                 code = "document_details_changed"
             elif code != "document_details_changed":
                 code = "duplicate_document"
-        elif embedding is not None and other.face_embedding:
-            if facelib.similarity(embedding, np.frombuffer(other.face_embedding, np.float32)) >= s.duplicate_face_threshold:
+        same_face = (embedding is not None and bool(other.face_embedding) and
+                     facelib.similarity(embedding, np.frombuffer(other.face_embedding, np.float32)) >= s.duplicate_face_threshold)
+        if same_face:
+            if other.status == "approved":
+                face_hits.append(other.id)  # only a face a decision stands behind can stop a sign-up
+            if other.id not in hits:
                 hits.append(other.id)
                 code = code or "duplicate_face"
     # the same photo already used by someone else (resized or recompressed counts)
@@ -173,7 +178,7 @@ def _duplicates(db: Session, v: Verification, embedding: np.ndarray | None, doc_
                     hits.append(oid)
                 code = code or "image_reused"
     if hits:
-        return check("duplicate", REVIEW, code, matches=hits[:10])
+        return check("duplicate", REVIEW, code, matches=hits[:10], face_matches=face_hits[:10])
     return check("duplicate", PASS)
 
 
@@ -243,6 +248,11 @@ def _process(verification_id: str) -> None:
             if dup["status"] == REVIEW and status != "rejected":
                 reasons.append(dup["code"])
                 status = "review"
+            # The app asked for a face already on another of its users to stop the sign-up.
+            if (v.duplicate_face == "reject" and dup["status"] == REVIEW and dup["detail"].get("face_matches")):
+                dup = {**dup, "status": "fail"}
+                status = "rejected"
+                reasons = [r for r in reasons if r not in ("manual_approval_required", "duplicate_face")] + ["duplicate_face"]
             blocked = None if v.is_test else blocked_face(db, outcome.selfie_embedding)
             extra = [dup]
             if blocked:

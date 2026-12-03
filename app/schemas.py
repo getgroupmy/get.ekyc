@@ -49,6 +49,11 @@ class CreateVerification(BaseModel):
         description="When get.ekyc approves on its own, for this verification: strict (only a machine-confirmed "
                     "document + face + liveness), standard (every check clean) or manual (never). Default: your "
                     "client's setting (PUT /v1/settings), which starts as strict.")
+    duplicate_face: Literal["review", "reject"] | None = Field(
+        default=None,
+        description="When the selfie matches the face of another of your users: review (a person decides) or "
+                    "reject (the sign-up is stopped, reason duplicate_face). Default: your client's setting "
+                    "(PUT /v1/settings), which starts as review.")
     test: bool = Field(default=False, description="A test run: never used for duplicates, deleted after 48 h")
     consent: Consent | None = None
     redirect_url: str | None = Field(
@@ -97,6 +102,7 @@ def verification_out(v: Verification, required: list[str], *, admin: bool = Fals
         "liveness_mode": (("three_step" if "portrait" in (v.liveness_challenge or []) else "turns")
                           if v.require_liveness and v.liveness_challenge else None),
         "approval_mode": v.approval_mode or "strict",
+        "duplicate_face": v.duplicate_face or "review",
         "required_media": required,
         "uploaded_media": sorted(m.kind for m in v.media),
         "reasons": v.reasons or [],

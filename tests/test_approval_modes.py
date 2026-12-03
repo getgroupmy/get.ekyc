@@ -145,3 +145,42 @@ def test_the_app_closes_a_verification_it_dropped(client, app_key, need_models):
     finally:
         for v in (a, b):
             client.delete(f"{BASE}/{v['id']}", headers=key)
+
+
+def test_the_app_can_ask_for_a_face_on_another_account_to_stop_the_signup(client, app_key, need_models):
+    key, cid = app_key
+    client.put("/v1/settings", json={"approval_mode": "standard"}, headers=key)
+    selfie = synth.jpeg(synth.selfie())
+
+    def passport(number):
+        _voc("x")  # forget earlier photos: only the FACE repeats here, not the image files
+        return {"document_front": synth.passport_image(synth.td3_lines(number=number), synth.face_bgr()), "selfie": selfie}
+    made = [_run(client, key, {"document_type": "passport", "external_ref": "p1"}, passport("F10000001"))]
+    try:
+        assert made[0]["status"] == "approved" and made[0]["duplicate_face"] == "review"
+        # default: another account with the same face (a different passport) waits for a person
+        made.append(_run(client, key, {"document_type": "passport", "external_ref": "p2"}, passport("F10000002")))
+        assert made[-1]["status"] == "review" and made[-1]["reasons"] == ["duplicate_face"]
+        # asked for on one verification
+        made.append(_run(client, key, {"document_type": "passport", "external_ref": "p3", "duplicate_face": "reject"},
+                         passport("F10000003")))
+        dup = next(c for c in made[-1]["result"]["checks"] if c["name"] == "duplicate")
+        assert made[-1]["status"] == "rejected" and made[-1]["reasons"] == ["duplicate_face"] and dup["status"] == "fail"
+        # the app's own default; and it holds when the DOCUMENT matches too
+        s = client.put("/v1/settings", json={"duplicate_face": "reject"}, headers=key).json()
+        assert s["duplicate_face"] == "reject"
+        made.append(_run(client, key, {"document_type": "passport", "external_ref": "p4"}, passport("F10000001")))
+        assert made[-1]["status"] == "rejected" and set(made[-1]["reasons"]) == {"duplicate_document", "duplicate_face"}
+        # The first user again: never a duplicate of their own check. The same face is on p2's attempt,
+        # but that one only waits for a person, so it cannot reject the real owner: review, not rejected.
+        made.append(_run(client, key, {"document_type": "passport", "external_ref": "p1"}, passport("F10000001")))
+        assert made[-1]["status"] == "review" and made[-1]["reasons"] == ["duplicate_face"], made[-1]["reasons"]
+        client.post(f"{BASE}/{made[1]['id']}/close", headers=key)  # the app drops p2's attempt
+        made.append(_run(client, key, {"document_type": "passport", "external_ref": "p1"}, passport("F10000001")))
+        assert made[-1]["status"] == "approved", made[-1]["reasons"]
+        row = next(c for c in client.get("/admin/api/clients", headers=ADMIN).json()["items"] if c["id"] == cid)
+        assert row["duplicate_face"] == "reject"
+        assert client.put("/v1/settings", json={"duplicate_face": "block"}, headers=key).status_code == 422
+    finally:
+        for v in made:
+            client.delete(f"/admin/api/verifications/{v['id']}", headers=ADMIN)
