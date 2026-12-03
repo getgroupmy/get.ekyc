@@ -522,7 +522,8 @@ async function openDetail(id) {
   const ex = (v.result && v.result.extracted) || {};
   const dl = obj => h("dl", {}, Object.entries(obj).filter(([, x]) => x != null).flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, String(x))]));
   const checks = h("table", {}, h("tbody", {}, ((v.result && v.result.checks) || []).map(c => h("tr", {},
-    h("td", {}, c.name), h("td", {}, pill(c.status)), h("td", {}, c.code || ""), h("td", { class: "mute" }, JSON.stringify(c.detail))))));
+    h("td", {}, c.name), h("td", {}, pill(c.status)), h("td", {}, c.code || ""), h("td", { class: "mute", style: "white-space:normal;overflow-wrap:anywhere;word-break:break-word;max-width:520px;font-size:13px" },
+      Object.entries(c.detail || {}).map(([k, v]) => `${k}: ${typeof v === "object" && v !== null ? JSON.stringify(v) : v}`).join(" · "))))));
   const note = h("textarea", { rows: "2", placeholder: "Review note (optional)" });
   const decide = d => async () => { await json(`/verifications/${id}/decision`, { method: "POST", body: JSON.stringify({ decision: d, note: note.value || null }) }); await loadQueue(); openDetail(id); };
   const can = v.can || {};
