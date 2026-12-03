@@ -294,7 +294,7 @@ function side(kind) {
     kids.push(h("div", { class: "spacer" }));
     if (busy) kids.push(h("div", { class: "spin" }), h("p", { class: "mute", style: "text-align:center" }, t(busy)));
     else if (!shot) kids.push(h("button", { class: "btn", onclick: camera }, t("takePhoto")),
-      androidInApp() ? null : h("button", { class: "btn alt", onclick: () => take(pick($("pickDoc"))) }, t("gallery")));
+      androidInApp() || S.allow_gallery === false ? null : h("button", { class: "btn alt", onclick: () => take(pick($("pickDoc"))) }, t("gallery")));
     else kids.push(front && doc?.not_document ? null : h("button", { class: "btn", onclick: next }, t("useIt")),
       h("button", { class: "btn alt", onclick: () => { shot = null; note = null; render(); } }, t("retake")));
     show(...kids);

@@ -184,3 +184,18 @@ def test_the_app_can_ask_for_a_face_on_another_account_to_stop_the_signup(client
     finally:
         for v in made:
             client.delete(f"/admin/api/verifications/{v['id']}", headers=ADMIN)
+
+
+def test_the_app_decides_whether_the_gallery_is_offered(client, app_key):
+    key, cid = app_key
+    info = lambda v: client.get("/v1/hosted/" + v["hosted_url"].rsplit("/", 1)[-1]).json()  # noqa: E731
+    v = client.post(BASE, json={"external_ref": "g1"}, headers=key).json()
+    assert v["allow_gallery"] is True and info(v)["allow_gallery"] is True          # as before
+    v = client.post(BASE, json={"external_ref": "g2", "allow_gallery": False}, headers=key).json()
+    assert v["allow_gallery"] is False and info(v)["allow_gallery"] is False        # this one only
+    s = client.put("/v1/settings", json={"allow_gallery": False}, headers=key).json()
+    assert s["allow_gallery"] is False
+    assert info(client.post(BASE, json={"external_ref": "g3"}, headers=key).json())["allow_gallery"] is False
+    assert info(client.post(BASE, json={"external_ref": "g4", "allow_gallery": True}, headers=key).json())["allow_gallery"] is True
+    row = next(c for c in client.get("/admin/api/clients", headers=ADMIN).json()["items"] if c["id"] == cid)
+    assert row["allow_gallery"] is False

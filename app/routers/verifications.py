@@ -72,6 +72,7 @@ def create(body: CreateVerification, request: Request, client: ApiClient = Depen
         approval_mode=(body.approval_mode or (client.test_approval_mode if body.test else None)
                        or client.approval_mode or "strict"),
         duplicate_face=body.duplicate_face or client.duplicate_face or "review",
+        allow_gallery=body.allow_gallery if body.allow_gallery is not None else client.allow_gallery is not False,
         consent=body.consent.model_dump(mode="json") if body.consent else None,
         redirect_url=body.redirect_url, created_at=utcnow(),
     )

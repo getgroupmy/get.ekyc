@@ -125,6 +125,7 @@ def session_info(token: str, db: Session = Depends(get_db)):
         "liveness_mode": (("three_step" if "portrait" in (v.liveness_challenge or []) else "turns")
                           if v.require_liveness and v.liveness_challenge else None),
         "selfie_only": v.document_type == "selfie",
+        "allow_gallery": v.allow_gallery is not False,
         "consent_needed": v.consent is None,
         "consent_text": {lang: _consent_text(v, lang) for lang in CONSENT_TEXT},
         "uploaded": sorted(m.kind for m in v.media),

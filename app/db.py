@@ -62,6 +62,8 @@ class ApiClient(Base):
     test_skip_duplicates: Mapped[bool | None] = mapped_column(Boolean, default=False)
     # The same face already on another of this app's users: "review" (None, a person decides) or "reject".
     duplicate_face: Mapped[str | None] = mapped_column(String(10))
+    # Hosted page: may the person pick the document photo from the gallery? None = yes (as before).
+    allow_gallery: Mapped[bool | None] = mapped_column(Boolean)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -93,6 +95,7 @@ class Verification(Base):
     redirect_url: Mapped[str | None] = mapped_column(String(500))  # where the hosted page sends the user back
     approval_mode: Mapped[str | None] = mapped_column(String(20))  # as resolved when created; None = "strict"
     duplicate_face: Mapped[str | None] = mapped_column(String(10))  # as resolved when created; None = "review"
+    allow_gallery: Mapped[bool | None] = mapped_column(Boolean)  # as resolved when created; None = yes
 
     client: Mapped[ApiClient] = relationship()
     media: Mapped[list["Media"]] = relationship(back_populates="verification", cascade="all, delete-orphan")
@@ -207,6 +210,10 @@ def _migrate(engine) -> None:  # noqa: ANN001
             conn.execute(text("ALTER TABLE api_clients ADD COLUMN test_approval_mode VARCHAR(20)"))
         if "test_skip_duplicates" not in client_cols:
             conn.execute(text("ALTER TABLE api_clients ADD COLUMN test_skip_duplicates BOOLEAN DEFAULT 0"))
+        if "allow_gallery" not in client_cols:
+            conn.execute(text("ALTER TABLE api_clients ADD COLUMN allow_gallery BOOLEAN"))
+        if "allow_gallery" not in cols:
+            conn.execute(text("ALTER TABLE verifications ADD COLUMN allow_gallery BOOLEAN"))
         if "duplicate_face" not in client_cols:
             conn.execute(text("ALTER TABLE api_clients ADD COLUMN duplicate_face VARCHAR(10)"))
         if "duplicate_face" not in cols:

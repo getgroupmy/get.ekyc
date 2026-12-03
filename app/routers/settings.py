@@ -22,6 +22,7 @@ def settings_out(c: ApiClient) -> dict:
             "test_follows_live": c.test_approval_mode is None,
             "test_skip_duplicates": bool(c.test_skip_duplicates),
             "duplicate_face": c.duplicate_face or "review",
+            "allow_gallery": c.allow_gallery is not False,
             "modes": {"strict": "Approve only a machine-confirmed document (MyKad number, passport / MRZ check "
                                 "digits, authentic chip) with a matching face and liveness",
                       "standard": "Approve whenever every check is clean, whatever the document",
@@ -36,6 +37,8 @@ class SettingsIn(BaseModel):
     test_skip_duplicates: bool | None = None
     # The same face already on another of your users: "review" (a person decides) or "reject".
     duplicate_face: Literal["review", "reject"] | None = None
+    # Hosted page: may the person choose the document photo from the gallery (true) or only take it live (false)?
+    allow_gallery: bool | None = None
 
 
 def apply(db: Session, c: ApiClient, body: SettingsIn, actor: str) -> dict:
@@ -43,6 +46,8 @@ def apply(db: Session, c: ApiClient, body: SettingsIn, actor: str) -> dict:
         c.approval_mode = body.approval_mode
     if body.test_approval_mode is not None:
         c.test_approval_mode = None if body.test_approval_mode == "same" else body.test_approval_mode
+    if body.allow_gallery is not None:
+        c.allow_gallery = body.allow_gallery
     if body.duplicate_face is not None:
         c.duplicate_face = body.duplicate_face
     if body.test_skip_duplicates is not None:
@@ -50,7 +55,8 @@ def apply(db: Session, c: ApiClient, body: SettingsIn, actor: str) -> dict:
     audit(db, actor, "client.approval_mode", detail=f"{c.name}: live {c.approval_mode or 'strict'}, "
                                                     f"test {c.test_approval_mode or 'same'}, "
                                                     f"test duplicates {'off' if c.test_skip_duplicates else 'on'}, "
-                                                    f"same face elsewhere {c.duplicate_face or 'review'}")
+                                                    f"same face elsewhere {c.duplicate_face or 'review'}, "
+                                                    f"gallery {'off' if c.allow_gallery is False else 'on'}")
     return settings_out(c)
 
 

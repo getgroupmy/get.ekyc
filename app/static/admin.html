@@ -555,7 +555,7 @@ async function loadClients() {
   $("newclient").classList.toggle("hide", !list.can_manage);
   $("crows").replaceChildren(...list.items.map(c => h("tr", {},
     h("td", { class: "nowrap" }, c.name, h("div", { class: "mute" }, "by " + (c.created_by || "—")),
-      h("div", { class: "mute" }, `auto-approve: ${c.approval_mode}` + (c.test_approval_mode !== "same" ? ` · tests: ${c.test_approval_mode}` : "") + (c.test_skip_duplicates ? " · tests skip duplicates" : "") + (c.duplicate_face === "reject" ? " · same face elsewhere: reject" : ""))), h("td", { class: "key" }, c.key_prefix + "…"), h("td", { class: "hook" }, c.webhook_url || "—"),
+      h("div", { class: "mute" }, `auto-approve: ${c.approval_mode}` + (c.test_approval_mode !== "same" ? ` · tests: ${c.test_approval_mode}` : "") + (c.test_skip_duplicates ? " · tests skip duplicates" : "") + (c.duplicate_face === "reject" ? " · same face elsewhere: reject" : "") + (c.allow_gallery === false ? " · no gallery" : ""))), h("td", { class: "key" }, c.key_prefix + "…"), h("td", { class: "hook" }, c.webhook_url || "—"),
     h("td", {}, h("span", { class: "pill " + (c.active ? "approved" : "rejected") }, c.active ? "active" : "revoked")),
     h("td", {}, String(c.uses)), h("td", { class: "approved" }, String(c.approved)), h("td", { class: "rejected" }, String(c.rejected)),
     h("td", { class: "review" }, String(c.review)), h("td", { class: "mute" }, String(c.tests)),
@@ -590,7 +590,8 @@ async function editApproval(c) {
   const skip = confirm(`Should ${c.name}'s TEST runs skip the duplicate check (same ID, face or photo in another test account)?\n\nOK = skip it for tests. Cancel = keep checking.\nReal checks are always checked.`);
   try {
     const face = confirm(`When a selfie matches the face of ANOTHER ${c.name} user:\n\nOK = reject the sign-up (one person, one account).\nCancel = send it to review for a person to decide (the default).`) ? "reject" : "review";
-    await api(`/clients/${c.id}/approval`, { method: "PUT", body: JSON.stringify({ approval_mode: live, test_approval_mode: test, test_skip_duplicates: skip, duplicate_face: face }) });
+    await api(`/clients/${c.id}/approval`, { method: "PUT", body: JSON.stringify({ approval_mode: live, test_approval_mode: test, test_skip_duplicates: skip, duplicate_face: face,
+      allow_gallery: confirm(`May ${c.name}'s users choose the ID photo from their gallery?\n\nOK = yes, gallery allowed (the default).\nCancel = no, the photo must be taken live with the camera.`) }) });
     loadClients();
   } catch (e) { alert("Not saved: use strict, standard or manual (and same for tests).\n" + e.message); }
 }
