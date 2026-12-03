@@ -100,7 +100,7 @@ const T = {
     portrait_not_frontal: "you were not facing the camera in the last photo",
     gCloser: "Move closer", gFurther: "Move back a little", gCentre: "Put your face in the middle", gStraight: "Look straight at the camera",
     gNoFace: "We can't see your face", gHold: "Hold still…", gFar: "Move the phone further away", gShoulders: "Hold the phone a little higher",
-    gLoading: "Getting the camera ready…",
+    gLoading: "Getting the camera ready…", blink: "Blink your eyes",
     chip: "Read the chip", chipMsg: "Your {d} has a chip. Take off the phone case, place the phone flat on the passport's photo page or back cover, and hold still for a few seconds.",
     chipStart: "Read the chip", chipSkip: "Skip", chipReading: "Reading the chip… keep still", chipOk: "✓ Chip read",
     chipFail: "The chip could not be read: {e}. Try again, moving the phone slowly over the cover, or skip.",
@@ -137,7 +137,7 @@ const T = {
     portrait_not_frontal: "anda tidak menghadap kamera pada gambar terakhir",
     gCloser: "Dekatkan sedikit", gFurther: "Jauhkan sedikit", gCentre: "Letakkan wajah di tengah", gStraight: "Pandang tepat ke kamera",
     gNoFace: "Wajah anda tidak kelihatan", gHold: "Jangan bergerak…", gFar: "Jauhkan telefon lagi", gShoulders: "Angkat telefon tinggi sedikit",
-    gLoading: "Menyediakan kamera…",
+    gLoading: "Menyediakan kamera…", blink: "Kelipkan mata anda",
     chip: "Baca cip", chipMsg: "{d} anda mempunyai cip. Tanggalkan sarung telefon, letakkan telefon rata pada halaman foto atau kulit belakang pasport, dan jangan bergerak beberapa saat.",
     chipStart: "Baca cip", chipSkip: "Langkau", chipReading: "Membaca cip… jangan bergerak", chipOk: "✓ Cip dibaca",
     chipFail: "Cip tidak dapat dibaca: {e}. Cuba lagi, gerakkan telefon perlahan di atas kulit pasport, atau langkau.",
@@ -224,7 +224,8 @@ function loadTracker() {
       const m = await import("/assets/mediapipe/vision_bundle.mjs");
       const files = await m.FilesetResolver.forVisionTasks("/assets/mediapipe/wasm");
       const make = delegate => m.FaceLandmarker.createFromOptions(files, {
-        baseOptions: { modelAssetPath: "/assets/mediapipe/face_landmarker.task", delegate }, runningMode: "VIDEO", numFaces: 1 });
+        baseOptions: { modelAssetPath: "/assets/mediapipe/face_landmarker.task", delegate }, runningMode: "VIDEO", numFaces: 1,
+        outputFaceBlendshapes: true });   // eye open / closed, for the blink step
       let tr; try { tr = await make("GPU"); } catch { tr = await make("CPU"); }
       track("tracker_ready");
       return tr;
@@ -454,7 +455,11 @@ function face() {
       const ax = [mouth[0] - eye[0], mouth[1] - eye[1]];
       let x0 = 1, x1 = 0, y0 = 1, y1 = 0;
       for (const p of lm) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
-      return { yaw: (n[0] - eye[0]) / (Math.hypot(e2[0] - e1[0], e2[1] - e1[1]) || 1),
+      // how closed the eyes are, 0 (open) to 1 (shut): the less closed eye counts, so a wink is not a blink
+      const shapes = r.faceBlendshapes?.[0]?.categories, sc = n => shapes?.find(c => c.categoryName === n)?.score;
+      const bl = sc("eyeBlinkLeft"), br = sc("eyeBlinkRight");
+      return { eyes: bl === undefined || br === undefined ? null : Math.min(bl, br),
+               yaw: (n[0] - eye[0]) / (Math.hypot(e2[0] - e1[0], e2[1] - e1[1]) || 1),
                pitch: ((n[0] - eye[0]) * ax[0] + (n[1] - eye[1]) * ax[1]) / ((ax[0] * ax[0] + ax[1] * ax[1]) || 1),
                w: x1 - x0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, bottom: y1 };
     };
@@ -478,6 +483,30 @@ function face() {
       if (c === "down") return f.pitch - base.pitch >= 0.10 ? null : c;
       const turn = f.yaw - base.yaw;              // left / right: a clear turn; the second one the other way
       return Math.abs(turn) >= 0.28 && (!firstTurn || three || turn * firstTurn < 0) ? null : c;
+    };
+    // An extra live step after the still photo: eyes open, shut, open again.
+    // Seen by the tracker in the page only (a photo cannot prove a blink), so
+    // it is recorded in the audit trail and does not change the decision.
+    const blinkStep = async () => {
+      if (base?.eyes === null || base?.eyes === undefined) { track("blink_unavailable"); return; }
+      const t0 = performance.now(), wait = Math.min(limit, 12000);
+      // Measured against this person's own open eyes in the still photo: narrow eyes or
+      // glasses read as partly closed, so fixed levels would never see them open.
+      const open = Math.min(0.45, base.eyes + 0.12), shut = Math.max(0.5, base.eyes + 0.3);
+      let stage = 0;   // 0 waiting for open eyes, 1 open: waiting for them to shut, 2 shut: waiting for open
+      oval.className = "oval"; cue.className = "cue"; cue.textContent = t("blink"); bar.style.width = "0";
+      while (performance.now() - t0 < wait) {
+        await new Promise(r => requestAnimationFrame(r));
+        let f = null; try { f = measure(); } catch { f = null; }
+        if (!f || f.eyes === null) continue;
+        if (stage === 0 && f.eyes < open) stage = 1;
+        else if (stage === 1 && f.eyes > shut) stage = 2;
+        else if (stage === 2 && f.eyes < open) { stage = 3; break; }
+        bar.style.width = stage * 33 + "%";
+      }
+      track(stage === 3 ? "blink_seen" : "blink_not_seen", `${Math.round(performance.now() - t0)} ms open ${base.eyes.toFixed(2)} stage ${stage}`);
+      if (stage === 3) { oval.classList.add("done"); bar.style.width = "100%"; await new Promise(r => setTimeout(r, 400)); }
+      bar.style.width = "0";
     };
     for (const c of cues) {
       oval.classList.toggle("far", c === "portrait");
@@ -506,6 +535,7 @@ function face() {
       oval.classList.add("done");
       shots.push(await frame(video));
       if (c === "selfie") base = last || measure() || { yaw: 0, pitch: 0.5, w: 0.5 };
+      if (c === "selfie") await blinkStep();
       if ((c === "left" || c === "right") && last && !firstTurn) firstTurn = last.yaw - base.yaw;
       bar.style.width = "0"; await new Promise(r => setTimeout(r, 450));
     }
