@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # face that reads a little off-centre (asymmetry, a beard, the phone held low) must not fail it.
     liveness_still_yaw: float = 0.25
     liveness_pitch_move: float = 0.07  # min change of Face.pitch against the still selfie for up / down (~12 degrees)
+    # The same, measured with the face-mesh model the hosted page tracks with (pipeline/mesh.py): the
+    # page takes the photo at 0.10 / 0.28, so these leave it a margin. About 4 degrees of nod.
+    liveness_mesh_pitch_move: float = 0.06
+    liveness_mesh_yaw_turn: float = 0.17
     liveness_move_action: str = "review"  # a move not seen: "review" (a person decides) or "reject"
     portrait_max_scale: float = 0.75  # the portrait's face is at most this wide, relative to the selfie's
     name_match_threshold: int = 80  # 0-100 fuzzy score for claimed name vs document

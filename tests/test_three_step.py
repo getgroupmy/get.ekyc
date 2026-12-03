@@ -95,7 +95,7 @@ def moves_ok(monkeypatch):
     from app.pipeline import liveness
     real = liveness.move_seen
     state = SimpleNamespace(seen=True)
-    monkeypatch.setattr(liveness, "move_seen", lambda move, a, b: (state.seen, real(move, a, b)[1]))
+    monkeypatch.setattr(liveness, "move_seen", lambda move, a, b, *imgs: (state.seen, real(move, a, b)[1]))
     return state
 
 
@@ -221,11 +221,12 @@ def test_hosted_page_runs_selfie_only(client, api_key, need_models, moves_ok):
 
 
 def test_a_still_photo_a_little_off_centre_does_not_fail_liveness(monkeypatch):
-    """Three real runs in a row came back liveness_challenge_failed: the still
-    photo had to be within 0.13 of straight-on, which a real face (asymmetry, a
-    beard, the phone held low) can miss every time. The move is measured against
-    the still photo anyway, so only a clearly turned one is sent to a person."""
-    from app.pipeline import liveness
+    """The still photo had to be within 0.13 of straight-on, right where the
+    page's own limit sits. The move is measured against the still photo anyway,
+    so only a clearly turned one is sent to a person. (This was not what failed
+    the real runs: that was the nod, see the face-mesh test.)"""
+    from app.pipeline import liveness, mesh
+    monkeypatch.setattr(mesh, "pose", lambda im, f: None)  # made-up faces: the five points decide
     faces = iter([_face(yaw=0.18), _face(yaw=0.18, pitch=0.44), _face(yaw=0.18, w=180, top=0.15)])
     monkeypatch.setattr(liveness, "_best", lambda img: next(faces))
     img = np.zeros((10, 10, 3), np.uint8)
@@ -234,3 +235,30 @@ def test_a_still_photo_a_little_off_centre_does_not_fail_liveness(monkeypatch):
     faces = iter([_face(yaw=0.32), _face(yaw=0.32, pitch=0.44), _face(yaw=0.2, w=180, top=0.15)])
     out = {c["name"]: c for c in liveness.three_step(img, None, img, img, ["still", "up", "portrait"])}
     assert out["liveness"]["status"] == "review" and out["liveness"]["detail"]["step"] == "still"
+
+
+def test_head_moves_are_measured_with_the_face_mesh(need_models, monkeypatch):
+    """Real "down" nods the page accepted read as 0.007 and 0.032 on the
+    detector's five points (0.07 needed). The server now measures with the same
+    face-mesh model as the page; the five points are only the fallback."""
+    from app.pipeline import face as facelib
+    from app.pipeline import liveness, mesh
+    img = synth.selfie()
+    face = facelib.detect(img)[0]
+    p = mesh.pose(img, face)
+    assert p is not None and abs(p["yaw"]) < 0.1 and 0.5 < p["pitch"] < 1.0   # runs, and lands on the face
+    flipped = cv2.flip(img, 1)
+    q = mesh.pose(flipped, facelib.detect(flipped)[0])
+    assert abs(q["pitch"] - p["pitch"]) < 0.05                                 # a mirrored camera reads the same nod
+
+    poses = iter([{"yaw": 0.0, "pitch": 0.77}, {"yaw": 0.01, "pitch": 0.88}])   # an 8 degree nod on the mesh's scale
+    monkeypatch.setattr(mesh, "pose", lambda im, f: next(poses))
+    seen, detail = liveness.move_seen("down", _face(), _face(pitch=0.56), img, img)   # the five points say 0.01
+    assert seen and detail["measure"] == "mesh" and detail["pitch_change"] == pytest.approx(0.11, abs=0.001)
+    poses = iter([{"yaw": 0.0, "pitch": 0.77}, {"yaw": 0.0, "pitch": 0.79}])
+    assert liveness.move_seen("down", _face(), _face(), img, img)[0] is False        # no nod: still not seen
+    poses = iter([{"yaw": 0.0, "pitch": 0.77}, {"yaw": -0.2, "pitch": 0.77}])
+    assert liveness.move_seen("left", _face(), _face(), img, img)[0] is True
+    monkeypatch.setattr(mesh, "pose", lambda im, f: None)                              # no mesh: the old measure
+    seen, detail = liveness.move_seen("down", _face(), _face(pitch=0.65), img, img)
+    assert seen and detail["measure"] == "points"

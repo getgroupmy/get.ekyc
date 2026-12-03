@@ -117,6 +117,12 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
         img_c = frames[challenge.index("center")]
         fc = facelib.detect(img_c)
         center_frame = (img_c, fc[0]) if fc else None
+    elif three and "portrait" in media:
+        # the step-back photo is a second straight-on, live sample of the face: the selfie
+        # alone matched the same person's ID at 0.23, 0.41 and 0.59 in three real runs
+        img_c = images.decode(media["portrait"])
+        fc = facelib.detect(img_c)
+        center_frame = (img_c, fc[0]) if fc else None
 
     # selfie ------------------------------------------------------------------
     selfie_emb = None
@@ -140,7 +146,8 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
             checks.append(check("selfie_quality", REVIEW, "selfie_quality_low", issues=fq["issues"], **detail))
         else:
             checks.append(check("selfie_quality", PASS, **detail))
-        passive = liveness.passive([(selfie, main)] + ([center_frame] if center_frame else []))
+        # the anti-spoof model is for close-up faces: the step-back photo is left out of it
+        passive = liveness.passive([(selfie, main)] + ([center_frame] if center_frame and not three else []))
         if passive:
             if "margin" in passive["detail"]:
                 scores["liveness_margin"] = passive["detail"]["margin"]

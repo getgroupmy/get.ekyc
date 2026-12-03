@@ -72,18 +72,31 @@ def _best(img: np.ndarray | None):  # noqa: ANN202
     return faces[0] if faces else None
 
 
-def move_seen(move: str, still: facelib.Face, moved: facelib.Face) -> tuple[bool, dict]:
+def move_seen(move: str, still: facelib.Face, moved: facelib.Face,
+              still_img: np.ndarray | None = None, moved_img: np.ndarray | None = None) -> tuple[bool, dict]:
     """Did the head make `move` between the still selfie and this frame? Up and
     down by the nose's place between eyes and mouth; left and right by a clear
-    turn either way (front cameras may mirror, so the side itself is not trusted)."""
+    turn either way (front cameras may mirror, so the side itself is not trusted).
+
+    Measured with the face-mesh model the hosted page tracks with, when the
+    images are given and it runs (measure "mesh"); the detector's five points
+    are the fallback (measure "points"): they hardly register a nod."""
+    from . import mesh
     s = get_settings()
-    d_pitch, d_yaw = moved.pitch - still.pitch, moved.yaw - still.yaw
-    detail = {"move": move, "pitch_change": round(d_pitch, 3), "yaw_change": round(d_yaw, 3)}
+    a = mesh.pose(still_img, still) if still_img is not None else None
+    b = mesh.pose(moved_img, moved) if moved_img is not None and a is not None else None
+    if a is not None and b is not None:
+        d_pitch, d_yaw = b["pitch"] - a["pitch"], b["yaw"] - a["yaw"]
+        need_pitch, need_yaw, how = s.liveness_mesh_pitch_move, s.liveness_mesh_yaw_turn, "mesh"
+    else:
+        d_pitch, d_yaw = moved.pitch - still.pitch, moved.yaw - still.yaw
+        need_pitch, need_yaw, how = s.liveness_pitch_move, s.liveness_yaw_turn, "points"
+    detail = {"move": move, "pitch_change": round(d_pitch, 3), "yaw_change": round(d_yaw, 3), "measure": how}
     if move == "up":
-        return d_pitch <= -s.liveness_pitch_move, detail
+        return d_pitch <= -need_pitch, detail
     if move == "down":
-        return d_pitch >= s.liveness_pitch_move, detail
-    return abs(d_yaw) >= s.liveness_yaw_turn, detail
+        return d_pitch >= need_pitch, detail
+    return abs(d_yaw) >= need_yaw, detail
 
 
 def portrait_problem(still: facelib.Face, far: facelib.Face) -> str | None:
@@ -118,7 +131,7 @@ def precheck(kind: str, img: np.ndarray, selfie: np.ndarray | None, challenge: l
     if still is None:
         return None  # the selfie's own upload already said so
     if kind == "liveness_move":
-        ok, _ = move_seen(challenge[1], still, face)
+        ok, _ = move_seen(challenge[1], still, face, selfie, img)
         return {"ok": ok, "hint": None if ok else "move_not_seen"}
     problem = portrait_problem(still, face)
     return {"ok": problem is None, "hint": problem}
@@ -142,7 +155,7 @@ def three_step(selfie: np.ndarray | None, selfie_embedding: np.ndarray | None, m
     if selfie_embedding is not None:
         sims = {"move": facelib.similarity(facelib.embed(moved, f_move), selfie_embedding),
                 "portrait": facelib.similarity(facelib.embed(portrait, f_far), selfie_embedding)}
-    seen, detail = move_seen(move, still, f_move)
+    seen, detail = move_seen(move, still, f_move, selfie, moved)
     scale = f_far.width_ratio / (still.width_ratio or 1.0)
     detail.update(mode=THREE_STEP, still_yaw=round(still.yaw, 3), portrait_scale=round(scale, 3),
                   min_similarity=round(min(sims.values()), 3) if sims else None)
