@@ -49,6 +49,10 @@ class CreateVerification(BaseModel):
         description="When get.ekyc approves on its own, for this verification: strict (only a machine-confirmed "
                     "document + face + liveness), standard (every check clean) or manual (never). Default: your "
                     "client's setting (PUT /v1/settings), which starts as strict.")
+    theme: Literal["light", "dark", "system"] | None = Field(
+        default=None,
+        description="Hosted page colours: light, dark, or system (the phone's own setting, the default). An app that "
+                    "knows its theme when it opens the page can add ?theme=light|dark to hosted_url instead, which wins.")
     back_button_seconds: int | None = Field(
         default=None, ge=0, le=120,
         description="Hosted page, when the check is done: it tells your app at once and counts down this many "

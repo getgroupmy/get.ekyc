@@ -8,7 +8,9 @@
 <title>Identity check</title>
 <style>
   :root { --bg:#f5f7fa; --card:#fff; --ink:#15202b; --mute:#5b6b7a; --line:#dde3ea; --brand:#0b6bcb; --ok:#127a3e; --bad:#b42318; --warn:#9a6200; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#0f141a; --card:#171e26; --ink:#e6edf3; --mute:#9aa8b6; --line:#2a3440; --brand:#4da3ff; --ok:#4cc38a; --bad:#ff7b72; --warn:#e3b341; } }
+  /* the app can say light or dark (?theme=, or the verification's theme); otherwise the phone's own setting */
+  @media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { --bg:#0f141a; --card:#171e26; --ink:#e6edf3; --mute:#9aa8b6; --line:#2a3440; --brand:#4da3ff; --ok:#4cc38a; --bad:#ff7b72; --warn:#e3b341; } }
+  :root[data-theme=dark] { --bg:#0f141a; --card:#171e26; --ink:#e6edf3; --mute:#9aa8b6; --line:#2a3440; --brand:#4da3ff; --ok:#4cc38a; --bad:#ff7b72; --warn:#e3b341; }
   * { box-sizing:border-box; }
   html, body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   main { max-width:480px; margin:0 auto; padding:16px 16px calc(24px + env(safe-area-inset-bottom)); min-height:100vh; display:flex; flex-direction:column; }
@@ -718,10 +720,19 @@ function fail(e, retry) {
 }
 
 // --- start -----------------------------------------------------------------------------
+// Light or dark as the app says, so the page matches the app's own header: ?theme= on the link
+// (the app's current theme) first, else the verification's "theme"; neither = follow the phone.
+const askedTheme = (new URLSearchParams(location.search).get("theme") || "").toLowerCase();
+function setTheme(v) {
+  if (v === "light" || v === "dark") { document.documentElement.dataset.theme = v; document.documentElement.style.colorScheme = v; }
+  else { delete document.documentElement.dataset.theme; document.documentElement.style.colorScheme = ""; }
+}
+setTheme(askedTheme);
 setLang(lang);
 (async () => {
   try { S = await call(""); }
   catch (e) { return message("invalid", "invalidMsg", null, "🔗", "invalid"); }
+  if (askedTheme !== "light" && askedTheme !== "dark") setTheme(S.theme);
   $("who").textContent = S.client || "";
   track("opened", (embedded() ? "app " : "browser ") + (navigator.userAgent.match(/Android|iPhone|iPad|Macintosh|Windows/)?.[0] || "other"));
   $("foot").textContent = S.test ? t("test") : "";

@@ -118,3 +118,13 @@ def test_the_face_tracker_is_served_from_this_server(client):
     assert client.get("/assets/mediapipe/face_landmarker.task").status_code == 200
     csp = client.get("/v/" + "A" * 40).headers["content-security-policy"]
     assert "default-src 'self'" in csp and "'wasm-unsafe-eval'" in csp and "connect-src 'self'" in csp  # nothing from elsewhere
+
+
+def test_the_app_can_set_the_page_theme(client, api_key):
+    info = lambda v: client.get("/v1/hosted/" + v["hosted_url"].rsplit("/", 1)[-1]).json()  # noqa: E731
+    assert info(client.post(BASE, json={"test": True}, headers=api_key).json())["theme"] is None            # the phone's
+    assert info(client.post(BASE, json={"test": True, "theme": "dark"}, headers=api_key).json())["theme"] == "dark"
+    assert info(client.post(BASE, json={"test": True, "theme": "system"}, headers=api_key).json())["theme"] is None
+    assert client.post(BASE, json={"theme": "pink"}, headers=api_key).status_code == 422
+    page = client.get("/v/" + "A" * 40).text
+    assert ":root[data-theme=dark]" in page and ":root:not([data-theme=light])" in page and '.get("theme")' in page

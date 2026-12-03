@@ -127,6 +127,7 @@ def session_info(token: str, db: Session = Depends(get_db)):
         "selfie_only": v.document_type == "selfie",
         "allow_gallery": v.allow_gallery is not False,
         "back_button_seconds": 10 if v.back_button_seconds is None else v.back_button_seconds,
+        "theme": v.theme,
         "consent_needed": v.consent is None,
         "consent_text": {lang: _consent_text(v, lang) for lang in CONSENT_TEXT},
         "uploaded": sorted(m.kind for m in v.media),
