@@ -135,6 +135,7 @@
     </div>
     <div class="card"><h2>Clients</h2>
       <div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>Key</th><th>Webhook</th><th>Status</th><th>Uses</th><th>Approved</th><th>Rejected</th><th>Review</th><th>Tests</th><th></th></tr></thead><tbody id="crows"></tbody></table></div>
+      <div id="cset" class="hide" style="margin-top:14px;padding:16px;border:1px solid var(--line);border-radius:12px"></div>
       <p class="mute">Uses counts real verifications. A revoked key that was never used can be deleted; a used one stays as a record.</p>
     </div>
   </section>
@@ -562,7 +563,7 @@ async function loadClients() {
     h("td", {}, !list.can_manage ? "" : c.active
       ? h("span", { class: "acts" },
           h("button", { class: "btn", onclick: () => editWebhook(c) }, "Webhook"),
-          h("button", { class: "btn", onclick: () => editApproval(c) }, "Approval"),
+          h("button", { class: "btn", onclick: () => editApproval(c) }, "Settings"),
           h("button", { class: "btn danger", onclick: async () => { if (confirm(`Revoke the key for ${c.name} (${c.key_prefix}…)?`)) { await api("/clients/" + c.id, { method: "DELETE" }); loadClients(); } } }, "Revoke"))
       : c.deletable
         ? h("button", { class: "btn danger", onclick: async () => { if (confirm(`Delete the unused key ${c.key_prefix}… permanently?`)) { await api(`/clients/${c.id}/permanent`, { method: "DELETE" }); loadClients(); } } }, "Delete")
@@ -581,19 +582,37 @@ async function loadSdks() {
   } catch { $("sdkcard").classList.add("hide"); }
 }
 // When get.ekyc approves on its own for this app (the app can also set it itself: PUT /v1/settings).
-async function editApproval(c) {
-  const about = "strict = only a confirmed MyKad / passport + face + liveness\nstandard = every check clean, whatever the document\nmanual = never, a person decides";
-  const live = (prompt(`Auto-approval for ${c.name}: strict, standard or manual\n\n${about}`, c.approval_mode) || "").trim().toLowerCase();
-  if (!live) return;
-  const test = (prompt(`…and for ${c.name}'s TEST runs: same, strict, standard or manual`, c.test_approval_mode) || "").trim().toLowerCase();
-  if (!test) return;
-  const skip = confirm(`Should ${c.name}'s TEST runs skip the duplicate check (same ID, face or photo in another test account)?\n\nOK = skip it for tests. Cancel = keep checking.\nReal checks are always checked.`);
-  try {
-    const face = confirm(`When a selfie matches the face of ANOTHER ${c.name} user:\n\nOK = reject the sign-up (one person, one account).\nCancel = send it to review for a person to decide (the default).`) ? "reject" : "review";
-    await api(`/clients/${c.id}/approval`, { method: "PUT", body: JSON.stringify({ approval_mode: live, test_approval_mode: test, test_skip_duplicates: skip, duplicate_face: face,
-      allow_gallery: confirm(`May ${c.name}'s users choose the ID photo from their gallery?\n\nOK = yes, gallery allowed (the default).\nCancel = no, the photo must be taken live with the camera.`) }) });
-    loadClients();
-  } catch (e) { alert("Not saved: use strict, standard or manual (and same for tests).\n" + e.message); }
+// One app's settings, all in one place (the app can also set them itself: PUT /v1/settings).
+function editApproval(c) {
+  const sel = (value, opts) => { const e = h("select", { style: "max-width:520px" }, ...opts.map(([v, label]) => h("option", { value: v }, label))); e.value = value; return e; };
+  const tick = (on, label) => { const i = h("input", { type: "checkbox", style: "width:auto;margin-right:8px" }); i.checked = on; return [i, h("label", { style: "display:flex;align-items:center;margin:4px 0" }, i, label)]; };
+  const field = (title, control, note) => h("div", { style: "margin:12px 0" }, h("div", { style: "font-weight:600;margin-bottom:4px" }, title), control, note ? h("div", { class: "mute", style: "margin-top:4px" }, note) : "");
+  const modes = [["strict", "Strict: only a confirmed MyKad / passport, with a matching face and liveness"],
+                 ["standard", "Standard: whenever every check is clean, whatever the document"],
+                 ["manual", "Manual: never, a person decides every time"]];
+  const live = sel(c.approval_mode, modes), test = sel(c.test_approval_mode, [["same", "Same as real checks"], ...modes]);
+  const face = sel(c.duplicate_face, [["review", "Send to review: a person decides"], ["reject", "Reject the sign-up (one person, one account)"]]);
+  const [skip, skipRow] = tick(c.test_skip_duplicates, "Test runs skip the duplicate check (same ID, face or photo on another test account)");
+  const [gal, galRow] = tick(c.allow_gallery, "Allow \u201cChoose from gallery\u201d for the ID photo");
+  const msg = h("span", { class: "mute" });
+  const box = $("cset");
+  const save = h("button", { class: "btn primary", onclick: async () => {
+    msg.textContent = "Saving…";
+    try {
+      await api(`/clients/${c.id}/approval`, { method: "PUT", body: JSON.stringify({ approval_mode: live.value, test_approval_mode: test.value,
+        test_skip_duplicates: skip.checked, duplicate_face: face.value, allow_gallery: gal.checked }) });
+      await loadClients(); box.classList.add("hide");
+    } catch (e) { msg.textContent = "Not saved: " + e.message; }
+  } }, "Save");
+  box.replaceChildren(h("h3", { style: "margin:0 0 4px" }, `Settings for ${c.name}`),
+    h("div", { class: "mute" }, "These apply to checks this app starts from now on. The app can also send any of them with a single check, which wins for that check."),
+    field("Approve without a person (real checks)", live, "In every mode a failed check rejects, and a duplicate, a sanctions match, an unclear face or a missed liveness step goes to review."),
+    field("Approve without a person (test runs)", test),
+    field("A selfie that matches the face on another of this app's accounts", face, "Reject applies only when the other account's check was approved."),
+    field("Testing", skipRow, "Real checks are always checked for duplicates."),
+    field("ID photo", galRow, "Unticked: the photo must be taken live with the camera."),
+    h("p", { class: "bar" }, save, h("button", { class: "btn", onclick: () => box.classList.add("hide") }, "Close"), msg));
+  box.classList.remove("hide"); box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 async function editWebhook(c) {
   const url = prompt(`Webhook address for ${c.name} (https://…). Leave empty to remove it.`, c.webhook_url || "");
