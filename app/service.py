@@ -166,11 +166,16 @@ def _duplicates(db: Session, v: Verification, embedding: np.ndarray | None, doc_
     # the same photo already used by someone else (resized or recompressed counts)
     mine = {m.kind: m.phash for m in v.media if m.phash}
     if mine:
-        others = db.execute(select(Media.phash, Media.kind, Verification.id, Verification.external_ref)
-                            .join(Verification, Media.verification_id == Verification.id)
-                            .where(Verification.client_id == v.client_id, Verification.id != v.id,
-                                   Verification.is_test.is_(bool(v.is_test)), Media.phash.is_not(None))).all()
-        for ph, kind, oid, oref in others:
+        others = (select(Media.phash, Media.kind, Verification.id, Verification.external_ref)
+                  .join(Verification, Media.verification_id == Verification.id)
+                  .where(Verification.client_id == v.client_id, Verification.id != v.id,
+                         Verification.is_test.is_(bool(v.is_test)), Media.phash.is_not(None)))
+        if v.is_test:
+            # Test runs: only pictures of checks still approved or in review, like the document
+            # and face checks, so a rejected or unfinished earlier test never stops the next one.
+            # Real checks look at every status: a photo from a rejected attempt must still flag.
+            others = others.where(Verification.status.in_(("approved", "review")))
+        for ph, kind, oid, oref in db.execute(others).all():
             if v.external_ref and oref == v.external_ref:
                 continue
             if any(integrity.hamming(ph, h) <= integrity.SAME_IMAGE for h in mine.values()):

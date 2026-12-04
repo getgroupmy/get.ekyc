@@ -287,3 +287,23 @@ def test_integration_guide_is_served(client):
     assert any(t["id"] == "vehicle_registration" for t in meta["document_types"])
     assert meta["reasons"]["face_mismatch"] and meta["max_upload_mb"] > 0
     assert "api_key" not in page.text.lower().replace("x-api-key", "")  # no secrets on the page
+
+
+def test_test_runs_ignore_pictures_of_rejected_tests_but_real_checks_do_not(client, api_key, need_models):
+    """A demo account recreated under a new user id must not be stopped by its earlier,
+    rejected test; a real check still flags a photo from a rejected attempt."""
+    made = []
+    for test, plate in ((True, "JKT 7001"), (False, "JKR 7002")):
+        photo = synth.card_image(None, ["SIJIL PEMILIKAN KENDERAAN", f"No. Pendaftaran: {plate}", "Tahun Dibuat: 2021"])
+        body = {"document_type": "vehicle_registration", "test": test}
+        a = _run(client, api_key, {**body, "external_ref": f"old-{plate}"}, {"document_front": photo})
+        assert a["status"] == "review", a["reasons"]
+        assert client.post(f"{BASE}/{a['id']}/close", headers=api_key).json()["status"] == "rejected"
+        b = _run(client, api_key, {**body, "external_ref": f"new-{plate}"}, {"document_front": photo})
+        assert ("image_reused" in b["reasons"]) is (not test), (test, b["reasons"])
+        # a test still in review does count for the next test
+        c = _run(client, api_key, {**body, "external_ref": f"third-{plate}"}, {"document_front": photo})
+        assert "image_reused" in c["reasons"], (test, c["reasons"])
+        made += [a, b, c]
+    for v in made:
+        client.delete(f"{BASE}/{v['id']}", headers=api_key)
