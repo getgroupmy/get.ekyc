@@ -131,3 +131,18 @@ def test_learning_report_from_reviewer_decisions(client, api_key, need_models):
     assert r2["approved_by_reviewer"] >= r["approved_by_reviewer"] + 1
     assert r2["face_match"]["genuine_scored"] >= 1
     client.delete(f"{BASE}/{v['id']}", headers=api_key)
+
+
+def test_deleting_a_test_removes_its_blocked_face_and_its_record(client, api_key, need_models):
+    selfie = synth.jpeg(synth.selfie())
+    t = _run(client, api_key, {"document_type": "passport", "external_ref": "demo-block", "test": True},
+             {"document_front": _passport("B44444444"), "selfie": selfie})
+    assert client.post(f"/admin/api/verifications/{t['id']}/block", data={"reason": "test"}, headers=ADMIN).status_code == 200
+    assert any(x.get("verification_id") == t["id"] for x in client.get("/admin/api/blocklist", headers=ADMIN).json()["items"])
+    assert client.delete(f"{BASE}/{t['id']}", headers=api_key).status_code == 204
+    assert client.get(f"{BASE}/{t['id']}", headers=api_key).status_code == 404
+    assert not any(x.get("verification_id") == t["id"]
+                   for x in client.get("/admin/api/blocklist", headers=ADMIN).json()["items"])
+    from app.db import session_scope
+    with session_scope() as db:
+        assert db.connection().exec_driver_sql("PRAGMA secure_delete").scalar() == 1

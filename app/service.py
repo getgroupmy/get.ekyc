@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from . import crypto, sanctions, storage, webhooks
 from .config import get_settings
-from .db import Media, Verification, audit, session_scope, utcnow
+from .db import BlockedFace, Media, Verification, audit, session_scope, utcnow
 from .pipeline import face as facelib
 from .pipeline import images, runner
 from .pipeline import integrity
@@ -66,6 +66,8 @@ def delete_entirely(db: Session, v: Verification, actor: str) -> None:
     """Tests only: remove the verification itself, its images and data. The
     audit trail keeps one line saying it existed."""
     purge_media(db, v)
+    for b in db.scalars(select(BlockedFace).where(BlockedFace.verification_id == v.id)):
+        db.delete(b)  # a face blocked from a test goes with the test
     audit(db, actor, "test.deleted", v.id)
     db.delete(v)
 
@@ -188,7 +190,7 @@ def _duplicates(db: Session, v: Verification, embedding: np.ndarray | None, doc_
 
 
 def forget_test_matches(db: Session, v: Verification, actor: str) -> dict:
-    """Erase every other TEST verification of the same app whose document number,
+    """Remove entirely every other TEST verification of the same app whose document number,
     face or picture matches this test, whatever its status and whoever it was for
     (the override of a stopped test run). A real verification is never looked at."""
     s = get_settings()
@@ -213,8 +215,8 @@ def forget_test_matches(db: Session, v: Verification, actor: str) -> dict:
         if other.status == "processing":
             skipped.append(other.id)  # it would finish after being erased: call again shortly
             continue
-        erase(db, other, actor)
         deleted.append({"id": other.id, "matched": by})
+        delete_entirely(db, other, actor)
     audit(db, actor, "test.matches_forgotten", v.id, str(len(deleted)))
     return {"deleted": deleted, "count": len(deleted), "skipped_processing": skipped}
 

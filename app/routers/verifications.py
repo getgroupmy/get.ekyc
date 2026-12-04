@@ -329,7 +329,11 @@ def delete(vid: str, client: ApiClient = Depends(require_client), db: Session = 
     v = _get(db, client, vid)
     if v.status == "processing":
         raise HTTPException(409, "verification is processing, retry shortly")
-    service.erase(db, v, f"client:{client.id}")
+    if v.is_test:
+        # a test leaves nothing behind: the record goes too, so GET and a second DELETE answer 404
+        service.delete_entirely(db, v, f"client:{client.id}")
+    else:
+        service.erase(db, v, f"client:{client.id}")
 
 
 @router.post("/detect", tags=["verifications"])

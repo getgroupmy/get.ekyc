@@ -330,13 +330,17 @@ def test_forget_test_matches_erases_matching_tests_only(client, api_key, need_mo
     assert [d["id"] for d in out["deleted"]] == [old["id"]] and out["count"] == 1, out
     assert "document" in out["deleted"][0]["matched"]
     get = lambda v: client.get(f"{BASE}/{v['id']}", headers=api_key).json()["status"]  # noqa: E731
-    assert get(old) == "deleted" and get(real) == real["status"] and get(unrelated) == unrelated["status"]
+    assert client.get(f"{BASE}/{old['id']}", headers=api_key).status_code == 404  # the record is gone too
+    assert get(real) == real["status"] and get(unrelated) == unrelated["status"]
     assert get(stopped) == "review"
     assert client.post(f"{BASE}/{stopped['id']}/forget-test-matches", headers=api_key).json()["count"] == 0
     # the stopped one deleted too: the next test run is clean
     assert client.delete(f"{BASE}/{stopped['id']}", headers=api_key).status_code == 204
-    assert client.post(f"{BASE}/{stopped['id']}/forget-test-matches", headers=api_key).status_code == 409
+    assert client.post(f"{BASE}/{stopped['id']}/forget-test-matches", headers=api_key).status_code == 404
+    assert client.delete(f"{BASE}/{stopped['id']}", headers=api_key).status_code == 404
+    # a real check keeps its record, marked deleted
+    assert client.delete(f"{BASE}/{real['id']}", headers=api_key).status_code == 204 and get(real) == "deleted"
     again = run("demo-3", True)
     assert not {"duplicate_document", "duplicate_face", "image_reused"} & set(again["reasons"]), again["reasons"]
-    for v in (real, unrelated, again):
+    for v in (unrelated, again):
         client.delete(f"{BASE}/{v['id']}", headers=api_key)
