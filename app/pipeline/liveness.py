@@ -67,6 +67,12 @@ def active(frames: list[np.ndarray], challenge: list[str], selfie_embedding: np.
     return check("liveness", PASS, **detail)
 
 
+# The first selfie's quality issues the page asks to fix at once, the most useful first
+# (the same measures as the selfie_quality check; a turned head is still_not_frontal).
+SELFIE_RETAKE = ("face_too_dark", "face_overexposed", "face_blurry", "face_too_small", "head_tilted",
+                 "head_up_or_down", "head_turned", "face_unclear")
+
+
 def _best(img: np.ndarray | None):  # noqa: ANN202
     faces = facelib.detect(img) if img is not None else []
     return faces[0] if faces else None
@@ -125,8 +131,11 @@ def precheck(kind: str, img: np.ndarray, selfie: np.ndarray | None, challenge: l
     if face is None:
         return {"ok": False, "hint": "liveness_no_face"}
     if kind == "selfie":
-        ok = abs(face.yaw) <= get_settings().liveness_still_yaw
-        return {"ok": ok, "hint": None if ok else "still_not_frontal"}
+        if abs(face.yaw) > get_settings().liveness_still_yaw:
+            return {"ok": False, "hint": "still_not_frontal"}
+        issues = facelib.quality(img, face)["issues"]
+        hint = next((f"selfie_{i}" for i in SELFIE_RETAKE if i in issues), None)
+        return {"ok": hint is None, "hint": hint}
     still = _best(selfie) if selfie is not None else None
     if still is None:
         return None  # the selfie's own upload already said so

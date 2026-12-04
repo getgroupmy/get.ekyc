@@ -262,3 +262,49 @@ def test_head_moves_are_measured_with_the_face_mesh(need_models, monkeypatch):
     monkeypatch.setattr(mesh, "pose", lambda im, f: None)                              # no mesh: the old measure
     seen, detail = liveness.move_seen("down", _face(), _face(pitch=0.65), img, img)
     assert seen and detail["measure"] == "points"
+
+
+def _q(issues, face="pass", live="pass"):
+    from app.pipeline.checks import check
+    st = {"pass": "pass", "review": "review"}
+    return [check("selfie_quality", "review", "selfie_quality_low", issues=issues),
+            check("face_match", st[face], None if face == "pass" else "face_match_uncertain"),
+            check("liveness", st[live], None if live == "pass" else "liveness_move_not_seen")]
+
+
+@pytest.mark.parametrize("issues,face,live,softened", [
+    (["face_blurry"], "pass", "pass", True),
+    (["face_too_dark", "head_up_or_down"], "pass", "pass", True),
+    (["face_blurry"], "review", "pass", False),   # the match was uncertain: a person looks
+    (["face_blurry"], "pass", "review", False),   # liveness not passed
+    (["face_too_small"], "pass", "pass", False),  # too small stays
+])
+def test_a_soft_selfie_issue_is_a_warning_once_face_and_liveness_pass(issues, face, live, softened):
+    from app.pipeline.checks import overall
+    from app.pipeline.runner import _soften_selfie_quality
+    checks = _q(issues, face, live)
+    _soften_selfie_quality(checks)
+    q = checks[0]
+    assert (q["status"] == "pass") is softened
+    if softened:
+        assert q["code"] is None and q["detail"]["warning"] == "selfie_quality_low" and q["detail"]["issues"] == issues
+        assert overall(checks, True)[0] == "approved"
+    else:
+        assert q["code"] == "selfie_quality_low"
+
+
+def test_the_page_asks_again_for_a_dark_or_blurry_first_selfie(need_models):
+    from app.pipeline import liveness
+    challenge = ["still", "up", "portrait"]
+    good = synth.selfie()
+    assert liveness.precheck("selfie", good, None, challenge) == {"ok": True, "hint": None}
+    dark = (good.astype(np.float32) * 0.18).astype(np.uint8)
+    r = liveness.precheck("selfie", dark, None, challenge)
+    assert r["ok"] is False and r["hint"] == "selfie_face_too_dark", r
+    small = cv2.resize(good, None, fx=0.1, fy=0.1)
+    blurry = cv2.resize(small, (good.shape[1], good.shape[0]))
+    r = liveness.precheck("selfie", blurry, None, challenge)
+    assert r == {"ok": False, "hint": "selfie_face_blurry"}, r
+    html = open("app/static/hosted.html").read()
+    for key in liveness.SELFIE_RETAKE:
+        assert html.count(f"selfie_{key}:") == 2, key  # English and Malay

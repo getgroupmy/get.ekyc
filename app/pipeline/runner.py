@@ -18,6 +18,27 @@ from . import face as facelib
 from .checks import FAIL, PASS, REVIEW, SKIPPED, auto_approval, check, overall
 
 
+# What a selfie-quality issue is for: a face match that can be trusted. Once liveness passed
+# and the match passed (not in the uncertain band), these no longer need a person: the check
+# passes with a warning. A face too small, no face or more than one face still count.
+SOFT_SELFIE_ISSUES = {"face_blurry", "face_too_dark", "face_overexposed", "head_turned", "head_tilted",
+                      "head_up_or_down", "face_unclear"}
+
+
+def _soften_selfie_quality(checks: list[dict]) -> None:
+    by = {c["name"]: c for c in checks}
+    q = by.get("selfie_quality")
+    if not q or q["code"] != "selfie_quality_low":
+        return
+    issues = set(q["detail"].get("issues") or [])
+    if not issues or not issues <= SOFT_SELFIE_ISSUES:
+        return
+    if by.get("face_match", {}).get("status") != PASS or by.get("liveness", {}).get("status") != PASS:
+        return
+    q.update(status=PASS, code=None)
+    q["detail"]["warning"] = "selfie_quality_low"
+
+
 def _chip(media: dict[str, bytes], doc, checks: list[dict]):  # noqa: ANN001
     """The passport chip, when the phone read it: passive authentication, its
     MRZ against the printed one, and its photo (returned as (embedding, px)
@@ -187,6 +208,7 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
         checks.append(liveness.active(frames, challenge, selfie_emb))
 
     checks.append(integrity.edited_check(media))
+    _soften_selfie_quality(checks)
     # Whether a clean result is approved without a person is the app's approval mode (strict /
     # standard / manual), decided just below; the server-wide EKYC_AUTO_APPROVE only sets the
     # default mode for an app that never chose one (see default_approval_mode).
