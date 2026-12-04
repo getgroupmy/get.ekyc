@@ -307,6 +307,23 @@ def close(vid: str, body: CloseIn | None = None, client: ApiClient = Depends(req
     return verification_out(v, service.required_media(v))
 
 
+@router.post("/{vid}/forget-test-matches")
+def forget_test_matches(vid: str, client: ApiClient = Depends(require_client), db: Session = Depends(get_db)):
+    """Test runs only. Erase (as DELETE does) every other TEST verification of yours
+    whose document number, face or picture matches this one, in any status, so the
+    next test run with the same card and face starts clean. Real verifications are
+    never touched. This verification itself is kept: DELETE it afterwards, not before
+    (an erased one has nothing left to match with)."""
+    v = _get(db, client, vid)
+    if not v.is_test:
+        raise HTTPException(409, "only a test verification can be used here")
+    if v.status == "processing":
+        raise HTTPException(409, "verification is processing, retry shortly")
+    if v.status == "deleted":
+        raise HTTPException(409, "this verification was erased: nothing is left to match with")
+    return service.forget_test_matches(db, v, f"client:{client.id}")
+
+
 @router.delete("/{vid}", status_code=204)
 def delete(vid: str, client: ApiClient = Depends(require_client), db: Session = Depends(get_db)):
     v = _get(db, client, vid)

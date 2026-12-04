@@ -187,6 +187,38 @@ def _duplicates(db: Session, v: Verification, embedding: np.ndarray | None, doc_
     return check("duplicate", PASS)
 
 
+def forget_test_matches(db: Session, v: Verification, actor: str) -> dict:
+    """Erase every other TEST verification of the same app whose document number,
+    face or picture matches this test, whatever its status and whoever it was for
+    (the override of a stopped test run). A real verification is never looked at."""
+    s = get_settings()
+    mine = [m.phash for m in v.media if m.phash]
+    face = np.frombuffer(v.face_embedding, np.float32) if v.face_embedding else None
+    deleted: list[dict] = []
+    skipped: list[str] = []
+    q = select(Verification).where(Verification.client_id == v.client_id, Verification.id != v.id,
+                                   Verification.is_test.is_(True), Verification.status != "deleted")
+    for other in list(db.scalars(q)):
+        by = []
+        if v.doc_number_hash and other.doc_number_hash == v.doc_number_hash:
+            by.append("document")
+        if face is not None and other.face_embedding and facelib.similarity(
+                face, np.frombuffer(other.face_embedding, np.float32)) >= s.duplicate_face_threshold:
+            by.append("face")
+        if mine and any(integrity.hamming(m.phash, h) <= integrity.SAME_IMAGE
+                        for m in other.media if m.phash for h in mine):
+            by.append("image")
+        if not by:
+            continue
+        if other.status == "processing":
+            skipped.append(other.id)  # it would finish after being erased: call again shortly
+            continue
+        erase(db, other, actor)
+        deleted.append({"id": other.id, "matched": by})
+    audit(db, actor, "test.matches_forgotten", v.id, str(len(deleted)))
+    return {"deleted": deleted, "count": len(deleted), "skipped_processing": skipped}
+
+
 def default_approval_mode() -> str:
     """For an app (or an old verification) with no approval mode of its own."""
     return "strict" if get_settings().auto_approve else "manual"

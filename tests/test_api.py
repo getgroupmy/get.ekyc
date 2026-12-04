@@ -307,3 +307,36 @@ def test_test_runs_ignore_pictures_of_rejected_tests_but_real_checks_do_not(clie
         made += [a, b, c]
     for v in made:
         client.delete(f"{BASE}/{v['id']}", headers=api_key)
+
+
+def test_forget_test_matches_erases_matching_tests_only(client, api_key, need_models):
+    def run(ref, test, number="F33334444", face_seed=None):
+        doc = synth.passport_image(synth.td3_lines(number=number), synth.face_bgr())
+        return _run(client, api_key, {"document_type": "passport", "external_ref": ref, "test": test},
+                    {"document_front": doc, "selfie": synth.jpeg(synth.selfie())})
+    real = run("real-person", False)
+    old = run("demo-1", True)
+    client.post(f"{BASE}/{old['id']}/close", headers=api_key)  # any status counts
+    other_card = synth.card_image(None, ["SIJIL PEMILIKAN KENDERAAN", "No. Pendaftaran: FTM 9911", "Tahun Dibuat: 2019"])
+    unrelated = _run(client, api_key, {"document_type": "vehicle_registration", "external_ref": "demo-x", "test": True},
+                     {"document_front": other_card})
+    stopped = run("demo-2", True)
+    assert stopped["status"] == "review", stopped["reasons"]
+
+    assert client.post(f"{BASE}/{real['id']}/forget-test-matches", headers=api_key).status_code == 409
+    r = client.post(f"{BASE}/{stopped['id']}/forget-test-matches", headers=api_key)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert [d["id"] for d in out["deleted"]] == [old["id"]] and out["count"] == 1, out
+    assert "document" in out["deleted"][0]["matched"]
+    get = lambda v: client.get(f"{BASE}/{v['id']}", headers=api_key).json()["status"]  # noqa: E731
+    assert get(old) == "deleted" and get(real) == real["status"] and get(unrelated) == unrelated["status"]
+    assert get(stopped) == "review"
+    assert client.post(f"{BASE}/{stopped['id']}/forget-test-matches", headers=api_key).json()["count"] == 0
+    # the stopped one deleted too: the next test run is clean
+    assert client.delete(f"{BASE}/{stopped['id']}", headers=api_key).status_code == 204
+    assert client.post(f"{BASE}/{stopped['id']}/forget-test-matches", headers=api_key).status_code == 409
+    again = run("demo-3", True)
+    assert not {"duplicate_document", "duplicate_face", "image_reused"} & set(again["reasons"]), again["reasons"]
+    for v in (real, unrelated, again):
+        client.delete(f"{BASE}/{v['id']}", headers=api_key)
