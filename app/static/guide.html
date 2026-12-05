@@ -380,6 +380,11 @@ async function verifyEkycWebhook(secret: string, ts: string, raw: string, sig: s
 curl -s -X DELETE BASE/v1/verifications/$ID -H "X-API-Key: $EKYC_KEY"   # erases images and personal data</code></pre>
   <p><b>Download a photo of your own verification</b> (for example to keep the ID image with your user):</p>
   <pre><code>curl -s BASE/v1/verifications/$ID/media/document_front -H "X-API-Key: $EKYC_KEY" -o front.jpg</code></pre>
+  <h2>Read one document (no verification)</h2>
+  <p>For your app's own document uploads (a partner's driving licence, PSV licence, road tax, insurance, permits): the same reader, with nothing stored, no face, liveness or duplicate check.</p>
+  <pre><code>curl -s -X POST BASE/v1/documents/read -H "X-API-Key: $EKYC_KEY" \
+  -F front=@licence_front.jpg -F back=@licence_back.jpg -F document_type=driving_licence</code></pre>
+  <p class="mute"><code>back</code>, <code>document_type</code> (default <code>auto</code>) and <code>country</code> are optional. It answers <code>{document_type, name, category, subtype, country, how, matches_expected, readable, not_document, issue, missing, expired, fields, checks, engine: "get.ekyc"}</code>: <code>fields</code> is what was read (number, name, dates, classes, plate…), <code>expired</code> is true, false or null (no date read), <code>matches_expected</code> is null for <code>auto</code>. 401 without a key, 413 too large, 422 not an image or an unknown <code>document_type</code>. Only a line without personal data goes to the audit trail.</p>
   <h3>Close a verification your app dropped</h3>
   <p>When your app stops a sign-up on a result that is waiting for a person (for example a duplicate ID), tell get.ekyc so it leaves the review queue:</p>
   <pre><code>curl -s -X POST BASE/v1/verifications/$ID/close -H "X-API-Key: $EKYC_KEY" -H "Content-Type: application/json" \

@@ -14,7 +14,7 @@ from . import service
 from .config import get_settings
 from .db import get_db, init_db
 from .pipeline import face, liveness, ocr
-from .routers import admin, compat, hosted, session, verifications
+from .routers import admin, compat, documents, hosted, session, verifications
 from .routers import settings as settings_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -59,6 +59,7 @@ if _origins:
     app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=["*"], allow_headers=["*"])
 
 app.include_router(verifications.router)
+app.include_router(documents.router)
 app.include_router(admin.router)
 app.include_router(compat.router)
 app.include_router(session.router)
