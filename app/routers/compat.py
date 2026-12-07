@@ -38,8 +38,8 @@ def display_score(cosine: float, threshold: float) -> float:
     return max(0.0, cosine / threshold * 0.8)
 
 
-def _error(status: int, code: str) -> JSONResponse:
-    return JSONResponse({"error": code}, status_code=status)
+def _error(status: int, code: str, **more) -> JSONResponse:
+    return JSONResponse({"error": code, **more}, status_code=status)
 
 
 def _decode(b64: str) -> bytes:
@@ -60,8 +60,10 @@ def compare(body: CompareBody, client: ApiClient = Depends(require_client), db: 
         return _error(400, "bad_image")
     faces1, faces2 = facelib.detect(img1), facelib.detect(img2)
     if not faces1 or not faces2:
-        audit(db, f"client:{client.id}", "compare.no_face")
-        return _error(422, "no_face")
+        # which photo had no face: image1, image2 or both (the face server only said "no_face")
+        missing = "both" if not faces1 and not faces2 else "image1" if not faces1 else "image2"
+        audit(db, f"client:{client.id}", "compare.no_face", detail=missing)
+        return _error(422, "no_face", missing=missing)
     # Largest face on each image (on a MyKad that skips the small ghost photo).
     cosine = facelib.similarity(facelib.embed(img1, faces1[0]), facelib.embed(img2, faces2[0]))
     verified = cosine >= s.face_match_threshold

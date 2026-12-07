@@ -37,7 +37,12 @@ def test_compare_contract(client, api_key, need_models):
 
     blank = synth.jpeg(np.full((600, 600, 3), 120, np.uint8))
     r = client.post("/compare", headers=api_key, json={"image1": b64(portrait), "image2": b64(blank)})
-    assert r.status_code == 422 and r.json() == {"error": "no_face"}
+    assert r.json().get("missing") == "image2", r.json()
+    assert client.post("/compare", headers=api_key,
+                       json={"image1": b64(blank), "image2": b64(portrait)}).json()["missing"] == "image1"
+    assert client.post("/compare", headers=api_key,
+                       json={"image1": b64(blank), "image2": b64(blank)}).json()["missing"] == "both"
+    assert r.status_code == 422 and r.json() == {"error": "no_face", "missing": "image2"}
     r = client.post("/compare", headers=api_key, json={"image1": b64(b"nope"), "image2": b64(portrait)})
     assert r.status_code == 400 and r.json() == {"error": "bad_image"}
     assert client.post("/compare", json={"image1": "", "image2": ""}).status_code == 401

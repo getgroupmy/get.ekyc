@@ -374,7 +374,7 @@ async function verifyEkycWebhook(secret: string, ts: string, raw: string, sig: s
   <h3>Compare two faces</h3>
   <pre><code>curl -s -X POST BASE/compare -H "x-api-key: $EKYC_KEY" -H "Content-Type: application/json" \
   -d '{"image1": "&lt;base64&gt;", "image2": "&lt;base64&gt;"}'
-# → { "similarity": 0.87, "verified": true, "cosine": 0.6, "model": "SFace" }   (422 {"error":"no_face"})</code></pre>
+# → { "similarity": 0.87, "verified": true, "cosine": 0.6, "model": "SFace" }   (422 {"error":"no_face","missing":"image1"|"image2"|"both"}: which photo had no face)</code></pre>
   <h3>List and delete</h3>
   <pre><code>curl -s "BASE/v1/verifications?external_ref=driver-1042&amp;status=approved" -H "X-API-Key: $EKYC_KEY"
 curl -s -X DELETE BASE/v1/verifications/$ID -H "X-API-Key: $EKYC_KEY"   # erases images and personal data</code></pre>
