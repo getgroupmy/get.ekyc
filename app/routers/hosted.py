@@ -120,7 +120,8 @@ def session_info(token: str, db: Session = Depends(get_db)):
         "expires_at": _expires(v).isoformat() + "Z",
         "document_type": v.document_type,
         "document_name": meta.name if meta else None,
-        "needs_selfie": True if v.document_type == "selfie" else meta.needs_selfie if meta else None,  # None = auto
+        "needs_selfie": (True if v.document_type == "selfie" else False if not service.face_needed(v)
+                         else meta.needs_selfie if meta else None),  # None = auto
         "liveness_challenge": v.liveness_challenge if v.require_liveness else None,
         "liveness_mode": (("three_step" if "portrait" in (v.liveness_challenge or []) else "turns")
                           if v.require_liveness and v.liveness_challenge else None),
@@ -191,6 +192,8 @@ async def upload(token: str, kind: str, file: UploadFile = File(...), nfc: bool 
             det = {}
         _remember(out["media_id"], det)
         resp["document"] = _summary(det, nfc)
+        if not service.face_needed(v):
+            resp["document"]["needs_selfie"] = False  # the console's ID-only test
     return resp
 
 

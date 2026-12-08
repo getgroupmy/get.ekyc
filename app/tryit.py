@@ -93,11 +93,15 @@ def _short(c: dict) -> dict:
     return out
 
 
-def snapshot(db: Session, v: Verification) -> None:
-    """Copy a finished test verification's outcome into its saved result."""
+def snapshot(db: Session, v: Verification) -> str | None:
+    """Copy a finished test verification's outcome into its saved result.
+    For a camera run (the app's own capture page), the photos taken are kept
+    with the result, a face-only run is also matched with its reference photo,
+    and the result id is returned when the GET.image picture is still to make."""
     r = db.scalar(select(TryResult).where(TryResult.verification_id == v.id))
     if r is None or v.status in ("created", "processing"):
-        return
+        return None
+    live = (r.summary or {}).get("live") or bool((r.image_job or {}).get("status") == "after_capture")
     res = v.result or {}
     checks = [_short(c) for c in res.get("checks", [])]
     doc = [c for c in checks if c["name"] not in ("selfie_quality", "face_match", "passive_liveness", "liveness",
@@ -108,7 +112,28 @@ def snapshot(db: Session, v: Verification) -> None:
     r.summary = {"verification_status": v.status, "reasons": v.reasons or [], "checks": checks,
                  "document_verdict": worst if r.mode != "face" else None,
                  "scores": {k: val for k, val in (res.get("scores") or {}).items() if k in ("face_match", "face_score")},
-                 "extracted": res.get("extracted") or {}}
+                 "extracted": res.get("extracted") or {}, "live": live}
+    if not live:
+        return None
+    for m in v.media:  # the photos the camera took, kept with the result
+        if m.kind in ("selfie", "portrait", "document_front", "document_back") and m.kind not in (r.files or {}):
+            try:
+                save_file(r, m.kind, storage.load(m.path, m.id))
+            except FileNotFoundError:
+                pass
+    if r.mode == "face":
+        sel, ref = load_file(r, "selfie"), load_file(r, "reference")
+        if sel is not None and ref is not None:
+            try:
+                r.summary = {**r.summary, "face_test": face_test(sel, ref)}
+            except Exception as exc:  # noqa: BLE001
+                r.summary = {**r.summary, "face_test": {"status": "fail", "code": "unreadable", "error": str(exc)[:120]}}
+    if (r.image_job or {}).get("status") == "after_capture":
+        if load_file(r, "portrait") or load_file(r, "selfie"):
+            r.image_job = {"status": "sending", "started_at": time.time()}
+            return r.id
+        r.image_job = {"status": "failed", "error": "no selfie was taken"}
+    return None
 
 
 # --- the face-only test (1:1, synchronous) ----------------------------------------------------
@@ -208,7 +233,9 @@ def start_image_job(rid: str) -> bool:
     """Send the result's selfie to GET.image in the background. False when there is no selfie (any more)."""
     with session_scope() as db:
         r = db.get(TryResult, rid)
-        selfie = load_file(r, "selfie") if r else None
+        # The step-back portrait when the camera took one (head and shoulders, as
+        # GET.ride's sign-up sends it), else the selfie.
+        selfie = (load_file(r, "portrait") or load_file(r, "selfie")) if r else None
         if r is None or selfie is None:
             return False
         r.image_job = {"status": "sending", "started_at": time.time()}

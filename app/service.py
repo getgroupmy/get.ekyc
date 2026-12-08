@@ -33,13 +33,19 @@ def _engine_version() -> str | None:
     return _version_cache[0]
 
 
+def face_needed(v: Verification) -> bool:
+    """False only for the console's ID-only test: the document is checked, no face is asked for."""
+    return not (v.is_test and v.external_ref == "console-test-id")
+
+
 def required_media(v: Verification) -> list[str]:
     from .pipeline.catalog import TYPES
     from .pipeline import liveness
     meta = TYPES.get(v.document_type)
     selfie_only = v.document_type == "selfie"
     # auto: the selfie is optional when uploading; identity documents without one go to review
-    kinds = ([] if selfie_only else ["document_front"]) + (["selfie"] if selfie_only or (meta and meta.needs_selfie) else [])
+    kinds = ([] if selfie_only else ["document_front"]) + (
+        ["selfie"] if selfie_only or (meta and meta.needs_selfie and face_needed(v)) else [])
     if v.require_liveness and liveness.is_three_step(v.liveness_challenge):
         # still selfie + the one move + the step-back portrait
         kinds += [k for k in ("selfie", "liveness_move", "portrait") if k not in kinds]
@@ -261,7 +267,7 @@ def _process(verification_id: str) -> None:
         enrolled = enrolled_face(db, v.client_id, v.external_ref) if v.document_type == "selfie" else None
         args = (v.document_type, v.country, v.claimed, v.liveness_challenge if v.require_liveness else None, enrolled,
                 v.approval_mode or default_approval_mode(),
-                not (v.is_test and v.external_ref == "console-test-id"))  # the console's ID-only test
+                face_needed(v))
 
     error = None
     outcome = None
@@ -321,10 +327,14 @@ def _process(verification_id: str) -> None:
         v.completed_at = utcnow()
         audit(db, "system", f"verification.{v.status}", v.id, ",".join(v.reasons or []))
         db.flush()
+        image_for = None
         if v.is_test:
             from . import tryit
-            tryit.snapshot(db, v)
+            image_for = tryit.snapshot(db, v)
         webhooks.notify(v, v.client)
+    if image_for:  # a Try it camera run that asked for the GET.image picture
+        from . import tryit
+        tryit.start_image_job(image_for)
 
 
 def housekeeping() -> None:

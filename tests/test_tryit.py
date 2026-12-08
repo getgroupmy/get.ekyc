@@ -176,3 +176,97 @@ def test_only_owners_connect_get_image(client):
     from app.permissions import ROLES
     assert "image.manage" in ROLES["owner"]["perms"]
     assert all("image.manage" not in r["perms"] for k, r in ROLES.items() if k != "owner")
+
+
+# --- camera runs: the app's own capture page, opened from Try it ------------------------------
+from tests.test_three_step import _far, moves_ok  # noqa: E402,F401
+
+
+def _open(client, **data):
+    r = client.post("/admin/api/try/live", data={"client_id": _cid(client), **data}, headers=ADMIN)
+    assert r.status_code == 201, r.text
+    out = r.json()
+    return out, out["hosted_url"].rsplit("/", 1)[-1]
+
+
+def _page(client, t):
+    client.post(f"/v1/hosted/{t}/consent", json={"accepted": True})
+
+    def put(kind, data):
+        r = client.put(f"/v1/hosted/{t}/media/{kind}", files={"file": ("x.jpg", data, "image/jpeg")})
+        assert r.status_code == 200, r.text
+        return r.json()
+    return put
+
+
+def test_camera_face_and_id_runs_the_apps_page_and_comes_back(client, api_key, need_models, moves_ok):
+    selfie = synth.selfie()
+    out, t = _open(client, mode="face_id", document_type="passport", country="UTO")
+    info = client.get(f"/v1/hosted/{t}").json()
+    assert info["test"] and info["liveness_mode"] == "three_step" and info["needs_selfie"] is True
+    assert info["return_url"] is None and info["has_return"]
+    pending = client.get(f"/admin/api/try/results/{out['result_id']}", headers=ADMIN).json()
+    assert pending["status"] == "created" and pending["camera"] == {"state": "created"}
+    put = _page(client, t)
+    put("document_front", synth.passport_image(synth.td3_lines(number="T54545454"), synth.face_bgr()))
+    put("selfie", synth.jpeg(selfie))
+    put("liveness_move", synth.jpeg(selfie))
+    put("portrait", _far(selfie))
+    assert client.post(f"/v1/hosted/{t}/submit").status_code == 202
+    st = client.get(f"/v1/hosted/{t}/status").json()
+    assert f"/admin?try={out['result_id']}" in st["return_url"]  # back to the console's result
+    res = client.get(f"/admin/api/try/results/{out['result_id']}", headers=ADMIN).json()
+    assert res["status"] == st["state"] and res["summary"]["live"] is True
+    names = {c["name"] for c in res["summary"]["checks"]}
+    assert {"liveness", "face_match", "portrait"} <= names
+    assert {"document_front", "selfie", "portrait"} <= set(res["files"])
+    assert "camera" not in res
+
+
+def test_camera_id_only_asks_for_no_face(client, api_key, need_models):
+    out, t = _open(client, mode="id")
+    info = client.get(f"/v1/hosted/{t}").json()
+    assert info["needs_selfie"] is False and info["liveness_mode"] is None
+    put = _page(client, t)
+    doc = put("document_front", synth.passport_image(synth.td3_lines(number="T56565656"), synth.face_bgr()))
+    assert doc["document"]["needs_selfie"] is False  # the page goes straight to sending
+    assert client.post(f"/v1/hosted/{t}/submit").status_code == 202
+    res = client.get(f"/admin/api/try/results/{out['result_id']}", headers=ADMIN).json()
+    names = {c["name"] for c in res["summary"]["checks"]}
+    assert "face_match" not in names and "liveness" not in names and res["summary"]["document_verdict"]
+
+
+def test_camera_face_only_matches_the_reference_and_makes_the_picture(client, api_key, need_models, moves_ok,
+                                                                       get_image):
+    selfie = synth.selfie()
+    client.put("/admin/api/get-image", json={"url": "https://image.example", "key": "app-key-1"}, headers=ADMIN)
+    try:
+        fake = get_image(synth.jpeg(synth.selfie(3)))
+        out, t = _open(client, mode="face", get_image="true", liveness_mode="turns")
+        info = client.get(f"/v1/hosted/{t}").json()
+        assert info["selfie_only"] and info["liveness_mode"] == "three_step"  # always three steps
+        put = _page(client, t)
+        put("selfie", synth.jpeg(selfie))
+        put("liveness_move", synth.jpeg(selfie))
+        put("portrait", _far(selfie))
+        assert client.post(f"/v1/hosted/{t}/submit").status_code == 202
+        res = _wait_job(client, out["result_id"])
+        assert "face_test" not in res["summary"]  # no reference was given
+        assert {"selfie", "portrait", "passport"} <= set(res["files"])
+        assert res["image_job"]["status"] == "done" and res["image_job"]["face"] == "match"
+        assert len(fake.calls) >= 1
+
+        # with a reference photo: the live selfie is matched with it
+        out2 = client.post("/admin/api/try/live", data={"client_id": _cid(client), "mode": "face"},
+                           files={"reference": _selfie(5)}, headers=ADMIN).json()
+        t2 = out2["hosted_url"].rsplit("/", 1)[-1]
+        put = _page(client, t2)
+        put("selfie", synth.jpeg(selfie))
+        put("liveness_move", synth.jpeg(selfie))
+        put("portrait", _far(selfie))
+        client.post(f"/v1/hosted/{t2}/submit")
+        res2 = client.get(f"/admin/api/try/results/{out2['result_id']}", headers=ADMIN).json()
+        ft = res2["summary"]["face_test"]
+        assert ft["status"] == "pass" and ft["score"] >= 80 and res2["image_job"] is None
+    finally:
+        client.put("/admin/api/get-image", json={"url": "", "key": ""}, headers=ADMIN)

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import secrets
+from datetime import timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -467,6 +468,86 @@ async def try_verification(
     return {"id": v.id, "status": v.status, "result_id": r.id}
 
 
+@router.post("/try/live", status_code=201)
+async def try_live(
+    request: Request,
+    client_id: str = Form(...),
+    mode: str = Form("face_id"),
+    document_type: str = Form("auto"),
+    country: str = Form(""),
+    full_name: str = Form(""),
+    document_number: str = Form(""),
+    reference: UploadFile | None = File(None),
+    reference_sample: str = Form(""),
+    get_image: bool = Form(False),
+    liveness_mode: str = Form("three_step"),
+    db: Session = Depends(get_db),
+    ctx: Ctx = Depends(need("tests.run")),
+):
+    """Open the capture page an app's users get (camera, live guide, liveness),
+    as the chosen API client, marked TEST. The outcome is saved as a Try it
+    result, with the photos the camera took. mode: face_id (document, selfie,
+    liveness), id (the document alone) or face (a live selfie, matched with a
+    reference photo when one is given)."""
+    from .. import tryit
+    from ..pipeline import liveness
+    from .verifications import issue_link
+    if mode not in tryit.MODES:
+        raise HTTPException(422, "mode must be face, id or face_id")
+    if liveness_mode not in ("three_step", "turns"):
+        raise HTTPException(422, "liveness_mode must be three_step or turns")
+    if get_image and mode != "id" and not tryit.public_config()["ready"]:
+        raise HTTPException(409, "connect GET.image first (System → GET.image)")
+    c = _client_for(db, ctx, client_id)
+    if not c.active:
+        raise HTTPException(404, "client not found or revoked")
+    if mode == "face":
+        document_type = "selfie"
+    elif document_type != "auto" and document_type not in catalog.TYPES:
+        raise HTTPException(422, "unknown document type")
+    country = country.strip().upper() or None
+    if country and len(country) != 3:
+        raise HTTPException(422, "country must be ISO alpha-3, e.g. MYS")
+    ref = None
+    if mode == "face":
+        ref = await _read_upload(reference, "reference") or (
+            _sample_bytes(db, reference_sample, "reference") if reference_sample else None)
+    rid = tryit.new_id()
+    if mode == "face":
+        live, lmode = True, liveness.THREE_STEP  # a selfie check is always three-step
+    elif mode == "id":
+        live, lmode = False, None
+    else:
+        meta = catalog.TYPES.get(document_type)
+        live = get_settings().liveness_default and (document_type == "auto" or bool(meta and meta.needs_selfie))
+        lmode = liveness.THREE_STEP if liveness_mode == "three_step" else "turns"
+    claimed = {k: val.strip() for k, val in (("full_name", full_name), ("document_number", document_number))
+               if val.strip()} or None
+    v = Verification(
+        id="ver_" + secrets.token_hex(12), client_id=c.id,
+        external_ref={"id": "console-test-id", "face": f"console-test-face-{rid}"}.get(mode, "console-test"),
+        document_type=document_type, country=country, require_liveness=live,
+        liveness_challenge=liveness.new_challenge(lmode) if live else None, claimed=claimed, is_test=True,
+        approval_mode=c.test_approval_mode or c.approval_mode or service.default_approval_mode(),
+        duplicate_face=c.duplicate_face or "review", allow_gallery=c.allow_gallery is not False,
+        back_button_seconds=3, created_at=utcnow(),
+    )
+    base = (get_settings().public_url or str(request.base_url)).rstrip("/")
+    v.redirect_url = f"{base}/admin?try={rid}"
+    link = issue_link(v, request)
+    db.add(v)
+    db.flush()
+    r = TryResult(id=rid, actor=ctx.actor, mode=mode, client_id=c.id, verification_id=v.id, status="created",
+                  summary={"live": True},
+                  image_job={"status": "after_capture"} if get_image and mode != "id" else None)
+    db.add(r)
+    if ref is not None:
+        tryit.save_file(r, "reference", ref)
+    audit(db, ctx.actor, "verification.console_live", v.id, detail=f"{c.id} {mode}")
+    db.commit()
+    return {"result_id": rid, "verification_id": v.id, **link}
+
+
 # --- saved Try it results ----------------------------------------------------------------------
 @router.get("/try/image-ready")
 def try_image_ready(ctx: Ctx = Depends(need("tests.run"))):
@@ -496,11 +577,21 @@ def _try_result(db: Session, ctx: Ctx, rid: str) -> TryResult:
 def try_result(rid: str, db: Session = Depends(get_db), ctx: Ctx = Depends(need("tests.run"))):
     from .. import tryit
     r = _try_result(db, ctx, rid)
-    if r.verification_id and r.summary is None:  # finished before this result existed, or still running
+    pending = r.summary is None or (r.summary.get("live") and "verification_status" not in r.summary)
+    if r.verification_id and pending:  # finished before this result existed, or still running
         v = db.get(Verification, r.verification_id)
         if v is not None:
-            tryit.snapshot(db, v)
-    return tryit.view(r)
+            if tryit.snapshot(db, v):
+                db.commit()
+                tryit.start_image_job(r.id)
+            elif v.status == "created" and r.status != "created":
+                r.status = "created"
+    view = tryit.view(r)
+    if r.verification_id and r.summary and r.summary.get("live") and "verification_status" not in r.summary:
+        v = db.get(Verification, r.verification_id)
+        view["camera"] = {"state": "expired" if v is None or (v.status == "created" and v.created_at < utcnow()
+                          - timedelta(minutes=get_settings().session_ttl_minutes)) else v.status}
+    return view
 
 
 @router.get("/try/results/{rid}/files/{name}")

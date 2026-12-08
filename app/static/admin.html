@@ -180,7 +180,12 @@
   <section id="try" class="hide">
     <div class="card">
       <h2>Run a test verification</h2>
-      <p class="mute">Pick or upload the photos: a document's type is detected straight away. Runs are marked TEST and deleted after 48 hours; their results are saved below until you delete them. Liveness is skipped here (it needs a live camera).</p>
+      <p class="mute">Runs are marked TEST and deleted after 48 hours; their results are saved below until you delete them.</p>
+      <div class="trymodes" id="tsources">
+        <label><input type="radio" name="tsource" value="camera" checked> Camera, as in the apps</label>
+        <label><input type="radio" name="tsource" value="photos"> Upload photos</label>
+      </div>
+      <p id="tsourcehelp" class="mute"></p>
       <div class="trymodes" id="tmodes">
         <label><input type="radio" name="tmode" value="face_id" checked> Face + ID</label>
         <label><input type="radio" name="tmode" value="id"> ID only</label>
@@ -202,6 +207,7 @@
         <div><label for="tnum">ID / document number (optional)</label><input id="tnum"></div>
         <div><label for="taddr">Address (optional)</label><input id="taddr"></div>
         <div><label for="tplate">Vehicle plate (optional)</label><input id="tplate"></div>
+        <div><label for="tlive">Liveness</label><select id="tlive"><option value="three_step">Three steps: selfie, one move, step-back portrait (as GET.ride)</option><option value="turns">Head turns: straight, left, right</option></select></div>
       </div>
       <p id="timgline"><label style="display:inline-flex;align-items:center;gap:8px;font-weight:600"><input type="checkbox" id="timg" style="width:auto;margin:0"> Also make the GET.ride profile picture with GET.image</label>
         <span id="timgnote" class="mute"></span></p>
@@ -776,27 +782,48 @@ const MODE_HELP = {
   id: "The document alone: read, checked for tampering, expiry and duplicates. No selfie.",
   face: "Two photos of a face, one against the other (1:1): faces found, their quality, the match score, and the anti-spoof score of the selfie. Answered at once.",
 };
+const source = () => document.querySelector('input[name="tsource"]:checked').value;
+const SOURCE_HELP = {
+  camera: "Opens the same capture page your app's users get: the notice, the camera with its live guide, liveness, and the checks. On a phone it uses the phone's camera. You come back here to the result when it is done.",
+  photos: "Pick or upload the photos: a document's type is detected straight away. Liveness is skipped (it needs a live camera).",
+};
+const LIVE_HELP = {
+  face_id: "The document and the selfie with liveness, exactly as an app's sign-up runs them.",
+  id: "The document alone: photographed, read, checked for tampering, expiry and duplicates. No selfie.",
+  face: "A live selfie with the three liveness steps (as GET.ride's face check), matched with the reference photo below when you give one.",
+};
 function tryMode() {
-  const m = mode();
-  $("tmodehelp").textContent = MODE_HELP[m];
+  const m = mode(), cam = source() === "camera";
+  $("tsourcehelp").textContent = SOURCE_HELP[source()];
+  $("tmodehelp").textContent = (cam ? LIVE_HELP : MODE_HELP)[m];
   for (const el of slots()) {
     const k = el.dataset.kind;
-    el.classList.toggle("hide", m === "face" ? !["selfie", "reference"].includes(k) : m === "id" ? !k.startsWith("document_") : k === "reference");
+    el.classList.toggle("hide", cam ? !(m === "face" && k === "reference")
+      : m === "face" ? !["selfie", "reference"].includes(k) : m === "id" ? !k.startsWith("document_") : k === "reference");
   }
-  for (const id of ["tclient", "ttype", "tcountry", "tname", "tnum", "taddr", "tplate"]) $(id).parentNode.classList.toggle("hide", m === "face");
-  $("detected").classList.toggle("hide", m === "face");
+  for (const id of ["ttype", "tcountry", "tname", "tnum", "taddr", "tplate"]) $(id).parentNode.classList.toggle("hide", m === "face" || (cam && ["taddr", "tplate"].includes(id)));
+  $("tclient").parentNode.classList.toggle("hide", m === "face" && !cam);
+  $("tlive").parentNode.classList.toggle("hide", !(cam && m === "face_id"));
+  $("trun").textContent = cam ? "Open the camera" : "Verify";
+  $("detected").classList.toggle("hide", m === "face" || cam);
   $("timgline").classList.toggle("hide", m === "id");
   $("timg").disabled = !imageReady;
   if (!imageReady) $("timg").checked = false;
   $("timgnote").textContent = imageReady ? "(sends the selfie to GET.image, as GET.ride does after an approval; a few minutes)"
     : may("image.manage") ? "(connect GET.image first: System → GET.image)" : "(an owner has to connect GET.image first)";
 }
-for (const r of document.querySelectorAll('input[name="tmode"]')) r.addEventListener("change", tryMode);
+for (const r of document.querySelectorAll('input[name="tmode"], input[name="tsource"]')) r.addEventListener("change", tryMode);
 
 // --- one result, drawn -------------------------------------------------------------------------
-const STATUS_WORD = { approved: "approved", review: "review", rejected: "rejected", pass: "pass", fail: "fail", processing: "running…" };
+const STATUS_WORD = { created: "waiting for the camera", approved: "approved", review: "review", rejected: "rejected", pass: "pass", fail: "fail", processing: "running…" };
 function faceLine(r) {
   const sm = r.summary || {};
+  if (r.status === "created") return "";
+  if (r.mode === "face" && sm.live) {
+    const ft = sm.face_test, lv = (sm.checks || []).find(c => c.name === "liveness");
+    const live = lv ? `liveness ${lv.status}` : "";
+    return [ft ? (ft.score !== undefined ? `${ft.score} / 100 against the reference (cosine ${ft.similarity})` : `no face in ${ft.missing || "a photo"}`) : "no reference given", live].filter(Boolean).join(" · ");
+  }
   if (r.mode === "face") return sm.score !== undefined ? `${sm.score} / 100 (cosine ${sm.similarity})` : sm.missing ? `no face in ${sm.missing}` : "";
   if (r.mode === "id") return "—";
   const fm = (sm.checks || []).find(c => c.name === "face_match");
@@ -825,7 +852,13 @@ async function showResult(rid) {
   if (r.mode === "id" && sm.document_verdict) kids.push(h("p", {}, "Document checks: ", h("b", {}, sm.document_verdict)));
   if (r.mode !== "id") kids.push(h("p", {}, "Face: ", h("b", {}, faceLine(r) || "—")));
   const figs = [];
+  if (r.status === "created") kids.push(h("p", { class: "mute" }, r.camera?.state === "expired"
+    ? "The camera page was not finished and its link has expired. Start a new one."
+    : "Not finished on the camera page yet. This updates by itself when it is sent."));
+  if (r.files.includes("document_front")) figs.push(await fileImg(rid, "document_front", "Document front"));
+  if (r.files.includes("document_back")) figs.push(await fileImg(rid, "document_back", "Document back"));
   if (r.files.includes("selfie")) figs.push(await fileImg(rid, "selfie", "Selfie"));
+  if (r.files.includes("portrait")) figs.push(await fileImg(rid, "portrait", "Step-back portrait (sent to GET.image)"));
   if (r.files.includes("reference")) figs.push(await fileImg(rid, "reference", "Reference"));
   if (r.files.includes("passport")) figs.push(await fileImg(rid, "passport", "GET.image picture (what GET.ride would show)"));
   if (figs.length) kids.push(h("div", { class: "tryimgs" }, ...figs));
@@ -843,7 +876,7 @@ async function showResult(rid) {
   kids.push(h("details", {}, h("summary", {}, "Everything (JSON)"), h("pre", {}, JSON.stringify(r.mode === "face" ? sm : { extracted, ...rest }, null, 2))));
   if (r.verification_id) kids.push(h("p", { class: "mute" }, "Test run ", h("code", {}, r.verification_id), " (deleted after 48 hours)."));
   $("tview").replaceChildren(...kids);
-  const busy = r.status === "processing" || (r.image_job && ["sending", "queued", "running"].includes(r.image_job.status));
+  const busy = r.status === "processing" || (r.status === "created" && r.camera?.state !== "expired") || (r.image_job && ["sending", "queued", "running"].includes(r.image_job.status));
   if (busy) viewTimer = setTimeout(() => { if (viewing === rid) { showResult(rid); loadResults(); } }, 4000);
 }
 async function loadResults() {
@@ -903,7 +936,30 @@ for (const el of slots()) {
   el.querySelector(".pick").addEventListener("change", () => { el.querySelector(".file").value = ""; if (el.dataset.kind === "document_front") detectFront(); });
 }
 
+async function openCamera() {
+  const say = t => $("tstate").textContent = t;
+  const m = mode();
+  if (!$("tclient").value) return say("Pick a client first.");
+  const fd = new FormData();
+  fd.append("mode", m); fd.append("client_id", $("tclient").value);
+  fd.append("document_type", $("ttype").value); fd.append("country", $("tcountry").value.trim());
+  fd.append("full_name", $("tname").value); fd.append("document_number", $("tnum").value);
+  fd.append("liveness_mode", $("tlive").value);
+  if ($("timg").checked && m !== "id") fd.append("get_image", "true");
+  if (m === "face") {
+    const el = slots().find(x => x.dataset.kind === "reference"), file = el.querySelector(".file").files[0], pick = el.querySelector(".pick").value;
+    if (file) fd.append("reference", file); else if (pick) fd.append("reference_sample", pick);
+  }
+  say("Opening…");
+  try {
+    const r = await fetch("/admin/api/try/live", { method: "POST", body: fd, headers: { "X-Admin-Token": token } });
+    const out = await r.json();
+    if (!r.ok) throw new Error(typeof out.detail === "string" ? out.detail : JSON.stringify(out.detail));
+    location.href = out.hosted_url;  // the app's own page; it comes back to /admin?try=<result>
+  } catch (e) { say("Failed: " + e.message); }
+}
 $("trun").onclick = async () => {
+  if (source() === "camera") return openCamera();
   const say = t => $("tstate").textContent = t;
   const m = mode();
   if (m !== "face" && !$("tclient").value) return say("Pick a client first.");
@@ -950,8 +1006,16 @@ async function sanctionsLine() {
 }
 fetch("/health").then(r => r.json()).then(s => $("health").textContent =
   s.status === "ok" ? "engine ready" + (s.passive_liveness ? " · passive liveness on" : "") : "engine degraded — check models");
-fetch("/admin/session/me", { headers: token ? { "X-Admin-Token": token } : {} }).then(r => r.json()).then(m => {
-  if (m.username) show(true);
+const backFromCamera = new URLSearchParams(location.search).get("try");
+fetch("/admin/session/me", { headers: token ? { "X-Admin-Token": token } : {} }).then(r => r.json()).then(async m => {
+  if (m.username) {
+    await show(true);
+    if (backFromCamera && /^try_[0-9a-f]+$/.test(backFromCamera)) {
+      history.replaceState(null, "", "/admin");
+      tab("try"); showResult(backFromCamera); loadResults();
+      setTimeout(() => $("tview").scrollIntoView({ behavior: "smooth" }), 300);
+    }
+  }
   if (!m.admins_exist) { $("firstrun").classList.remove("hide"); $("useToken").click(); }
 }).catch(() => {});
 </script>
