@@ -133,6 +133,23 @@ class SampleDoc(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class TryResult(Base):
+    """A saved Try it run: what was tested and its outcome, kept after the test
+    run itself is deleted. The photos (and a GET.image picture) are kept only as
+    long as test runs are (test_retention_hours); the summary stays until deleted."""
+    __tablename__ = "try_results"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    actor: Mapped[str] = mapped_column(String(80))
+    mode: Mapped[str] = mapped_column(String(10))  # face | id | face_id
+    client_id: Mapped[str | None] = mapped_column(String(40))
+    verification_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="processing")  # the outcome, as the run decided
+    summary: Mapped[dict | None] = mapped_column(EncryptedJSON)  # checks, scores, what was read
+    files: Mapped[dict | None] = mapped_column(JSON)  # name -> storage path (selfie, reference, passport)
+    image_job: Mapped[dict | None] = mapped_column(JSON)  # the GET.image test: status, job id, score, error
+
+
 class AdminUser(Base):
     """A person who can sign in to the console (password hashed with scrypt)."""
     __tablename__ = "admin_users"

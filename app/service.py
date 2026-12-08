@@ -260,7 +260,8 @@ def _process(verification_id: str) -> None:
         media = {m.kind: storage.load(m.path, m.id) for m in v.media}
         enrolled = enrolled_face(db, v.client_id, v.external_ref) if v.document_type == "selfie" else None
         args = (v.document_type, v.country, v.claimed, v.liveness_challenge if v.require_liveness else None, enrolled,
-                v.approval_mode or default_approval_mode())
+                v.approval_mode or default_approval_mode(),
+                not (v.is_test and v.external_ref == "console-test-id"))  # the console's ID-only test
 
     error = None
     outcome = None
@@ -320,6 +321,9 @@ def _process(verification_id: str) -> None:
         v.completed_at = utcnow()
         audit(db, "system", f"verification.{v.status}", v.id, ",".join(v.reasons or []))
         db.flush()
+        if v.is_test:
+            from . import tryit
+            tryit.snapshot(db, v)
         webhooks.notify(v, v.client)
 
 
@@ -353,6 +357,8 @@ def housekeeping() -> None:
                                                    Verification.created_at < now - timedelta(hours=s.test_retention_hours))
             for v in db.scalars(old_tests):
                 delete_entirely(db, v, "system")
+            from . import tryit
+            tryit.purge_files(db, now - timedelta(hours=s.test_retention_hours))
         if s.retention_days > 0:
             # never before the improvement set's days are over
             keep = max(s.retention_days, s.improvement_days)

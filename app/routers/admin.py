@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 from .. import crypto, service, storage, webhooks
 from ..auth import hash_password, need, new_api_key, require_admin
 from ..config import get_settings
-from ..db import AdminUser, ApiClient, AuditLog, BlockedFace, Media, SampleDoc, Verification, audit, get_db, utcnow
+from ..db import (AdminUser, ApiClient, AuditLog, BlockedFace, Media, SampleDoc, TryResult, Verification, audit, get_db,
+                  utcnow)
 from ..permissions import ROLES, Ctx
 from ..pipeline import catalog, images, integrity, mykad
 from ..pipeline.detect import detect as detect_document
@@ -365,7 +366,7 @@ async def detect(file: UploadFile | None = File(None), sample_id: str = Form("")
 @router.post("/try", status_code=202)
 async def try_verification(
     background: BackgroundTasks,
-    client_id: str = Form(...),
+    client_id: str = Form(""),  # not needed for the face-only test
     document_type: str = Form("auto"),
     country: str = Form(""),
     full_name: str = Form(""),
@@ -378,11 +379,43 @@ async def try_verification(
     document_front_sample: str = Form(""),
     document_back_sample: str = Form(""),
     selfie_sample: str = Form(""),
+    mode: str = Form("face_id"),
+    reference: UploadFile | None = File(None),
+    reference_sample: str = Form(""),
+    get_image: bool = Form(False),
     db: Session = Depends(get_db),
     ctx: Ctx = Depends(need("tests.run")),
 ):
     """Run as the chosen API client (keys are stored hashed and cannot be listed),
-    with uploaded images or saved samples. Always a test."""
+    with uploaded images or saved samples. Always a test, and always saved as a
+    result. mode: face_id (document + selfie), id (the document alone) or face
+    (the selfie against a reference photo, answered at once). get_image: also
+    send the selfie to GET.image for the profile picture GET.ride asks for."""
+    from .. import tryit
+    if mode not in tryit.MODES:
+        raise HTTPException(422, "mode must be face, id or face_id")
+    if get_image and not tryit.public_config()["ready"]:
+        raise HTTPException(409, "connect GET.image first (System → GET.image)")
+    if mode == "face":
+        sel = await _read_upload(selfie, "selfie") or (_sample_bytes(db, selfie_sample, "selfie") if selfie_sample else None)
+        ref = await _read_upload(reference, "reference") or (_sample_bytes(db, reference_sample, "reference") if reference_sample else None)
+        if sel is None or ref is None:
+            raise HTTPException(422, "a selfie and a reference photo are needed")
+        r = TryResult(id=tryit.new_id(), actor=ctx.actor, mode="face")
+        try:
+            out = tryit.face_test(sel, ref)
+        except images.ImageError as exc:
+            raise HTTPException(422, f"unreadable image: {exc}") from exc
+        r.status, r.summary = out["status"], out
+        db.add(r)
+        tryit.save_file(r, "selfie", sel)
+        tryit.save_file(r, "reference", ref)
+        audit(db, ctx.actor, "try.face", detail=f"{r.id} {out['status']}")
+        db.commit()
+        if get_image:
+            tryit.start_image_job(r.id)
+        db.refresh(r)
+        return tryit.view(r)
     c = _client_for(db, ctx, client_id)
     if not c.active:
         raise HTTPException(404, "client not found or revoked")
@@ -404,9 +437,14 @@ async def try_verification(
             media[kind] = data
     if "document_front" not in media:
         raise HTTPException(422, "a document front is needed (upload one or pick a saved one)")
+    if mode == "id":
+        media.pop("selfie", None)
+    elif "selfie" not in media:
+        raise HTTPException(422, "a selfie is needed for face + ID (or choose ID only)")
     claimed = {k: v.strip() for k, v in (("full_name", full_name), ("document_number", document_number),
                                          ("address", address), ("plate", plate)) if v.strip()} or None
-    v = Verification(id="ver_" + secrets.token_hex(12), client_id=c.id, external_ref="console-test",
+    v = Verification(id="ver_" + secrets.token_hex(12), client_id=c.id,
+                     external_ref="console-test-id" if mode == "id" else "console-test",
                      document_type=document_type, country=country, require_liveness=False,
                      liveness_challenge=None, claimed=claimed, is_test=True)
     db.add(v)
@@ -418,9 +456,120 @@ async def try_verification(
     v.status = "processing"
     v.submitted_at = utcnow()
     audit(db, ctx.actor, "verification.console_test", v.id, detail=c.id)
+    r = TryResult(id=tryit.new_id(), actor=ctx.actor, mode=mode, client_id=c.id, verification_id=v.id)
+    db.add(r)
+    if "selfie" in media:
+        tryit.save_file(r, "selfie", media["selfie"])
     db.commit()
     background.add_task(service.process, v.id)
-    return {"id": v.id, "status": v.status}
+    if get_image and "selfie" in media:
+        tryit.start_image_job(r.id)
+    return {"id": v.id, "status": v.status, "result_id": r.id}
+
+
+# --- saved Try it results ----------------------------------------------------------------------
+@router.get("/try/image-ready")
+def try_image_ready(ctx: Ctx = Depends(need("tests.run"))):
+    """Whether Try it can send a selfie to GET.image (connected by an owner)."""
+    from .. import tryit
+    return {"ready": tryit.public_config()["ready"]}
+
+
+@router.get("/try/results")
+def try_results(limit: int = 50, db: Session = Depends(get_db), ctx: Ctx = Depends(need("tests.run"))):
+    from .. import tryit
+    q = select(TryResult)
+    if not ctx.sees_all:  # a developer sees their own runs
+        q = q.where(TryResult.actor == ctx.actor)
+    rows = db.scalars(q.order_by(TryResult.created_at.desc()).limit(max(1, min(limit, 200))))
+    return {"items": [tryit.view(r) for r in rows]}
+
+
+def _try_result(db: Session, ctx: Ctx, rid: str) -> TryResult:
+    r = db.get(TryResult, rid)
+    if r is None or (not ctx.sees_all and r.actor != ctx.actor):
+        raise HTTPException(404, "not found")
+    return r
+
+
+@router.get("/try/results/{rid}")
+def try_result(rid: str, db: Session = Depends(get_db), ctx: Ctx = Depends(need("tests.run"))):
+    from .. import tryit
+    r = _try_result(db, ctx, rid)
+    if r.verification_id and r.summary is None:  # finished before this result existed, or still running
+        v = db.get(Verification, r.verification_id)
+        if v is not None:
+            tryit.snapshot(db, v)
+    return tryit.view(r)
+
+
+@router.get("/try/results/{rid}/files/{name}")
+def try_result_file(rid: str, name: str, db: Session = Depends(get_db), ctx: Ctx = Depends(need("tests.run"))):
+    from .. import tryit
+    r = _try_result(db, ctx, rid)
+    data = tryit.load_file(r, name)
+    if data is None:
+        raise HTTPException(404, "not kept (photos are deleted with the test runs)")
+    kind = "image/png" if data[:4] == b"\x89PNG" else "image/jpeg"
+    return Response(data, media_type=kind, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/try/results/{rid}/get-image", status_code=202)
+def try_result_get_image(rid: str, db: Session = Depends(get_db), ctx: Ctx = Depends(need("tests.run"))):
+    from .. import tryit
+    r = _try_result(db, ctx, rid)
+    if not tryit.public_config()["ready"]:
+        raise HTTPException(409, "connect GET.image first (System → GET.image)")
+    if (r.image_job or {}).get("status") in ("sending", "queued", "running"):
+        raise HTTPException(409, "already running")
+    db.commit()
+    if not tryit.start_image_job(rid):
+        raise HTTPException(409, "the selfie is no longer kept (photos are deleted with the test runs)")
+    audit(db, ctx.actor, "try.get_image", detail=rid)
+    return {"id": rid}
+
+
+@router.delete("/try/results/{rid}", status_code=204)
+def try_result_delete(rid: str, db: Session = Depends(get_db), ctx: Ctx = Depends(need("tests.run"))):
+    from .. import tryit
+    r = _try_result(db, ctx, rid)
+    tryit.delete_files(r)
+    db.delete(r)
+    audit(db, ctx.actor, "try.result_deleted", detail=rid)
+
+
+# --- GET.image (owner only): to test the profile picture GET.ride makes -----------------------
+class ImageSetting(BaseModel):
+    url: str = Field(default="", max_length=300)
+    key: str | None = Field(default=None, max_length=300)  # None: keep the saved key
+
+
+@router.get("/get-image")
+def get_image_setting(ctx: Ctx = Depends(need("image.manage"))):
+    from .. import tryit
+    return tryit.public_config()
+
+
+@router.put("/get-image")
+def get_image_save(body: ImageSetting, db: Session = Depends(get_db), ctx: Ctx = Depends(need("image.manage"))):
+    from .. import tryit
+    old = tryit.load_config()
+    cfg = tryit.ImageConfig(url=body.url, key=old.key if body.key is None else body.key.strip())
+    try:
+        tryit.save_config(cfg)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    audit(db, ctx.actor, "get_image.setting", detail=cfg.url[:120])
+    return tryit.public_config()
+
+
+@router.post("/get-image/test")
+def get_image_test(ctx: Ctx = Depends(need("image.manage"))):
+    from .. import tryit
+    cfg = tryit.load_config()
+    if not cfg.url:
+        raise HTTPException(409, "save the address first")
+    return tryit.health(cfg)
 
 
 # --- face blocklist (all clients) ----------------------------------------------------------

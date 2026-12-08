@@ -101,9 +101,11 @@ class Outcome:
 
 
 def run(media: dict[str, bytes], document_type: str, country: str | None, claimed: dict | None,
-        challenge: list[str] | None, enrolled: np.ndarray | None = None, approval: str = "strict") -> Outcome:
+        challenge: list[str] | None, enrolled: np.ndarray | None = None, approval: str = "strict",
+        face_needed: bool = True) -> Outcome:
     """`enrolled`: for document_type "selfie" (no document), the face from the
-    person's latest approved identity verification, to match the selfie against."""
+    person's latest approved identity verification, to match the selfie against.
+    `face_needed` False: the document alone is checked (the console's ID-only test)."""
     s = get_settings()
     checks: list[dict] = []
     scores: dict = {}
@@ -128,7 +130,7 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
         if chip_face is not None:
             doc.face_embedding, doc.portrait_px = chip_face  # the chip's own photo is the one to match
         meta = catalog.TYPES.get(doc.extracted.get("document_type", document_type))
-        needs_selfie = bool(meta and meta.needs_selfie)
+        needs_selfie = bool(meta and meta.needs_selfie) and face_needed
 
     # liveness frames (decoded once, used three ways) ---------------------------
     frames = [] if three else [images.decode(media[f"liveness_{i + 1}"]) for i in range(len(challenge or []))

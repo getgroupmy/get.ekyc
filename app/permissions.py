@@ -26,13 +26,14 @@ PERMISSIONS = {
     "admins.manage": "Create console users and set their roles",
     "system.update": "Update get.ekyc to the latest version",
     "ocr.manage": "Connect another OCR system (document photos are sent to it)",
+    "image.manage": "Connect GET.image (Try it selfies are sent to it)",
     "improvement.export": "Download the last days' real checks to improve the engine",
 }
 
 _ALL = set(PERMISSIONS)
 ROLES: dict[str, dict] = {
     "owner": {"perms": _ALL, "scope": "all", "label": "Owner: everything, including console users"},
-    "admin": {"perms": _ALL - {"admins.manage", "system.update", "improvement.export", "ocr.manage"}, "scope": "all", "label": "Admin: everything except console users"},
+    "admin": {"perms": _ALL - {"admins.manage", "system.update", "improvement.export", "ocr.manage", "image.manage"}, "scope": "all", "label": "Admin: everything except console users"},
     "reviewer": {"perms": {"verifications.view", "media.view", "verifications.decide", "fraud.block",
                            "learning.view", "compliance.view"},
                  "scope": "all", "label": "Reviewer: review and decide cases; no API keys"},
