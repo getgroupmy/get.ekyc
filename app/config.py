@@ -43,6 +43,12 @@ class Settings(BaseSettings):
     liveness_mesh_yaw_turn: float = 0.17
     liveness_move_action: str = "review"  # a move not seen: "review" (a person decides) or "reject"
     portrait_max_scale: float = 0.75  # the portrait's face is at most this wide, relative to the selfie's
+    # passport framing for the portrait (GET.image's profile picture): the face box's
+    # height as a share of the photo's (the page aims for 35-55% of the whole head)
+    portrait_min_height: float = 0.2
+    portrait_max_height: float = 0.62
+    portrait_max_roll: float = 12.0  # degrees of head tilt
+    portrait_max_pitch_change: float = 0.12  # chin up / down against the straight-on selfie
     name_match_threshold: int = 80  # 0-100 fuzzy score for claimed name vs document
     # Optional passive anti-spoof model (see README). Used only if the file exists.
     passive_liveness_model: Path | None = None  # default: <models_dir>/antispoof.onnx

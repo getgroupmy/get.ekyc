@@ -164,6 +164,32 @@ def quality(img: np.ndarray, face: Face) -> dict:
             "detector_score": round(face.score, 3), "issues": issues}
 
 
+def roll_deg(face: Face) -> float:
+    """Head tilt: the angle of the eye line, in degrees (0 = level)."""
+    ex1, ey1, ex2, ey2 = (float(v) for v in face.raw[4:8])
+    return float(np.degrees(np.arctan2(ey2 - ey1, ex2 - ex1)))
+
+
+def lighting(img: np.ndarray, face: Face) -> dict:
+    """How the face is lit: its mean brightness, the background's, and how much
+    darker one side of the face is than the other (0 even, 1 one side black)."""
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    ih, iw = gray.shape[:2]
+    x, y, w, h = face.box
+    x0, x1 = max(0, x), min(iw, x + w)
+    band = gray[max(0, y + h // 4):min(ih, y + h * 85 // 100), x0:x1]  # eyes to mouth: no hair, no neck
+    if band.size == 0:
+        return {"face": 0.0, "background": 0.0, "side_ratio": 0.0}
+    mid = band.shape[1] // 2
+    left, right = float(band[:, :mid].mean()) if mid else 0.0, float(band[:, mid:].mean())
+    mask = np.ones(gray.shape, bool)
+    cx, cy = x + w / 2, y + h / 2
+    mask[max(0, int(cy - h)):int(cy + h), max(0, int(cx - w)):int(cx + w)] = False  # the head and around it
+    bg = float(gray[mask].mean()) if mask.any() else float(gray.mean())
+    return {"face": round(float(band.mean()), 1), "background": round(bg, 1),
+            "side_ratio": round(abs(left - right) / max(left, right, 1.0), 3)}
+
+
 def similarity(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.dot(a, b))
 

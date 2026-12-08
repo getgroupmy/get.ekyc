@@ -42,7 +42,7 @@
   .hold { position:absolute; left:18%; right:18%; top:8px; height:6px; border-radius:3px; background:rgba(255,255,255,.3); overflow:hidden; }
   .hold i { display:block; height:100%; width:0; background:#2f7bff; }
   .cue.bad { color:#ffd0cc; }
-  .oval.far { inset:8% 32% 52%; transition:inset .4s; }
+  .oval.far { inset:13% 25% 39%; transition:inset .4s; }
   .oval { position:absolute; inset:12% 18% 18%; border:3px solid rgba(255,255,255,.85); border-radius:50%; box-shadow:0 0 0 999px rgba(0,0,0,.35); }
   .cue { position:absolute; left:0; right:0; bottom:10px; text-align:center; color:#fff; font-weight:700; font-size:20px; text-shadow:0 1px 3px #000; }
   .count { position:absolute; top:10px; right:14px; color:#fff; font-size:34px; font-weight:800; text-shadow:0 1px 3px #000; }
@@ -96,8 +96,8 @@ const T = {
     hold: "Hold still…", selfieCue: "Look straight at the camera",
     photoOf: "Photo {n} of {m}: {cue}", send: "Send", sending: "Sending…", error: "Something went wrong: {e}", tryAgain: "Try again",
     test: "TEST", left_short: "left", right_short: "right",
-    still: "Look straight at the camera and hold still", up: "Tilt your head up and hold", down: "Tilt your head down and hold",
-    portrait: "Hold the phone further away and hold still: face and shoulders in the frame",
+    still: "Hold the phone at eye level, look straight at the camera and hold still", up: "Tilt your head up and hold", down: "Tilt your head down and hold",
+    portrait: "Hold the phone at eye level, look straight at the camera, neutral face: head and shoulders in the oval",
     selfieOnlyMsg: "{c} needs to check it is really you. It takes less than a minute.",
     liveRetry: "That did not come out right: {e}. Let's try once more.", liveAnyway: "Continue anyway",
     move_not_seen: "we could not see the head move", still_not_frontal: "you were not looking straight at the camera in the first photo", liveness_no_face: "your face was not in the picture",
@@ -108,8 +108,14 @@ const T = {
     selfie_head_tilted: "your head was tilted in the first photo", selfie_head_up_or_down: "your chin was too high or too low in the first photo",
     selfie_head_turned: "you were not looking straight at the camera in the first photo", selfie_face_unclear: "your face was not clear in the first photo",
     portrait_not_frontal: "you were not facing the camera in the last photo",
+    portrait_head_tilted: "your head was tilted in the last photo", portrait_not_eye_level: "the phone was not at eye level for the last photo",
+    portrait_too_dark: "the last photo was too dark: face a light", portrait_backlit: "there was bright light behind you in the last photo: face the light",
+    portrait_uneven_light: "half your face was in shadow in the last photo: face the light",
     gCloser: "Move closer", gFurther: "Move back a little", gCentre: "Put your face in the middle", gStraight: "Look straight at the camera",
-    gNoFace: "We can't see your face", gHold: "Hold still…", gFar: "Move the phone further away", gShoulders: "Hold the phone a little higher",
+    gNoFace: "We can't see your face", gHold: "Hold still…", gFar: "Move the phone a little further away", gShoulders: "Hold the phone a little higher",
+    gNear: "Bring the phone a little closer", gLevel: "Keep your head level", gEyeLevel: "Hold the phone at eye level",
+    gEyes: "Keep your eyes open", gDark: "Too dark: move somewhere brighter", gBacklight: "Too much light behind you: face the light",
+    gShadow: "Half your face is in shadow: face the light",
     gLoading: "Getting the camera ready…", blink: "Blink your eyes",
     prepCam: "Preparing camera…", cardOk: "Hold steady and capture", lowLight: "Low light: move somewhere brighter",
     captureAnyway: "Capture anyway",
@@ -139,8 +145,8 @@ const T = {
     hold: "Jangan bergerak…", selfieCue: "Pandang tepat ke kamera",
     photoOf: "Gambar {n} daripada {m}: {cue}", send: "Hantar", sending: "Menghantar…", error: "Ralat: {e}", tryAgain: "Cuba lagi",
     test: "UJIAN", left_short: "kiri", right_short: "kanan",
-    still: "Pandang tepat ke kamera dan jangan bergerak", up: "Dongakkan kepala ke atas dan tahan", down: "Tundukkan kepala ke bawah dan tahan",
-    portrait: "Jauhkan telefon dan jangan bergerak: wajah dan bahu dalam bingkai",
+    still: "Pegang telefon pada paras mata, pandang tepat ke kamera dan jangan bergerak", up: "Dongakkan kepala ke atas dan tahan", down: "Tundukkan kepala ke bawah dan tahan",
+    portrait: "Pegang telefon pada paras mata, pandang tepat ke kamera, wajah neutral: kepala dan bahu dalam bujur",
     selfieOnlyMsg: "{c} perlu memastikan ini benar-benar anda. Ia mengambil masa kurang dari seminit.",
     liveRetry: "Gambar tadi tidak menjadi: {e}. Mari cuba sekali lagi.", liveAnyway: "Teruskan juga",
     move_not_seen: "pergerakan kepala tidak kelihatan", still_not_frontal: "anda tidak memandang tepat ke kamera pada gambar pertama", liveness_no_face: "wajah anda tiada dalam gambar",
@@ -151,8 +157,14 @@ const T = {
     selfie_head_tilted: "kepala anda senget pada gambar pertama", selfie_head_up_or_down: "dagu anda terlalu tinggi atau terlalu rendah pada gambar pertama",
     selfie_head_turned: "anda tidak memandang tepat ke kamera pada gambar pertama", selfie_face_unclear: "wajah anda tidak jelas pada gambar pertama",
     portrait_not_frontal: "anda tidak menghadap kamera pada gambar terakhir",
+    portrait_head_tilted: "kepala anda senget pada gambar terakhir", portrait_not_eye_level: "telefon tidak pada paras mata untuk gambar terakhir",
+    portrait_too_dark: "gambar terakhir terlalu gelap: hadap ke arah cahaya", portrait_backlit: "ada cahaya terang di belakang anda pada gambar terakhir: hadap ke arah cahaya",
+    portrait_uneven_light: "separuh wajah anda dalam bayang pada gambar terakhir: hadap ke arah cahaya",
     gCloser: "Dekatkan sedikit", gFurther: "Jauhkan sedikit", gCentre: "Letakkan wajah di tengah", gStraight: "Pandang tepat ke kamera",
-    gNoFace: "Wajah anda tidak kelihatan", gHold: "Jangan bergerak…", gFar: "Jauhkan telefon lagi", gShoulders: "Angkat telefon tinggi sedikit",
+    gNoFace: "Wajah anda tidak kelihatan", gHold: "Jangan bergerak…", gFar: "Jauhkan telefon sedikit", gShoulders: "Angkat telefon tinggi sedikit",
+    gNear: "Dekatkan telefon sedikit", gLevel: "Tegakkan kepala", gEyeLevel: "Pegang telefon pada paras mata",
+    gEyes: "Buka mata anda", gDark: "Terlalu gelap: pergi ke tempat lebih terang", gBacklight: "Terlalu terang di belakang anda: hadap ke arah cahaya",
+    gShadow: "Separuh wajah anda dalam bayang: hadap ke arah cahaya",
     gLoading: "Menyediakan kamera…", blink: "Kelipkan mata anda",
     prepCam: "Menyediakan kamera…", cardOk: "Pegang stabil dan tangkap", lowLight: "Cahaya malap: pergi ke tempat lebih terang",
     captureAnyway: "Tangkap juga",
@@ -526,7 +538,7 @@ function face() {
     render = () => {};
     show(h("div", { class: "frame" }, video, oval, cue, count, prep));
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false }); }
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1920 }, height: { ideal: 1440 }, aspectRatio: { ideal: 4 / 3 } }, audio: false }); }
     catch (e) { track("face_camera_failed", e?.name || e); render = keep; return manual(); }
     track("face_camera_open");
     video.srcObject = stream;
@@ -535,7 +547,7 @@ function face() {
     const [tracker] = await Promise.all([loadTracker(), pictureReady(video)]);
     prep.remove();
     try {
-      if (tracker) shots = await guided(tracker, video, oval, cue, count);
+      if (tracker) shots = await guided(tracker, video, oval, cue, count, stream);
       else for (const c of cues) {
         cue.textContent = t(c === "selfie" ? (three ? "still" : "selfieCue") : c);
         oval.classList.toggle("far", c === "portrait");
@@ -550,7 +562,7 @@ function face() {
   // Live guidance: the face is tracked in the page (nothing is sent anywhere),
   // each step says what to change, and the photo is taken by itself once the
   // step is right and held. The server still decides from the photos.
-  async function guided(tracker, video, oval, cue, count) {
+  async function guided(tracker, video, oval, cue, count, stream) {
     const limit = Math.min(60, Math.max(3, +new URLSearchParams(location.search).get("gt") || 25)) * 1000;
     const bar = h("i"); oval.parentNode.append(h("div", { class: "hold" }, bar));
     const shots = [];
@@ -569,25 +581,71 @@ function face() {
       const shapes = r.faceBlendshapes?.[0]?.categories, sc = n => shapes?.find(c => c.categoryName === n)?.score;
       const bl = sc("eyeBlinkLeft"), br = sc("eyeBlinkRight");
       return { eyes: bl === undefined || br === undefined ? null : Math.min(bl, br),
+               shut: bl === undefined || br === undefined ? null : Math.max(bl, br),   // either eye closing
+               roll: Math.atan2(e2[1] - e1[1], e2[0] - e1[0]) * 180 / Math.PI,
+               h: y1 - y0, x0, x1, y0, y1,
                yaw: (n[0] - eye[0]) / (Math.hypot(e2[0] - e1[0], e2[1] - e1[1]) || 1),
                pitch: ((n[0] - eye[0]) * ax[0] + (n[1] - eye[1]) * ax[1]) / ((ax[0] * ax[0] + ax[1] * ax[1]) || 1),
                w: x1 - x0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, bottom: y1 };
+    };
+    // How the face is lit, from a small copy of the frame, every few frames:
+    // too dark, a bright window behind, or half the face in shadow (a hint key or null).
+    const lc = document.createElement("canvas");
+    let lightAt = 0, lightHint = null;
+    const light = f => {
+      const now = performance.now();
+      if (now - lightAt < 200) return lightHint;
+      lightAt = now;
+      try {
+        const W = 96, H = Math.round(96 * video.videoHeight / video.videoWidth) || 128;
+        lc.width = W; lc.height = H;
+        const cx = lc.getContext("2d", { willReadFrequently: true });
+        cx.drawImage(video, 0, 0, W, H);
+        const d = cx.getImageData(0, 0, W, H).data, g = (x, y) => { const i = (y * W + x) * 4; return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; };
+        const fx0 = Math.max(0, Math.round(f.x0 * W)), fx1 = Math.min(W - 1, Math.round(f.x1 * W)), fw = fx1 - fx0;
+        const by0 = Math.round((f.y0 + (f.y1 - f.y0) * 0.3) * H), by1 = Math.min(H - 1, Math.round((f.y0 + (f.y1 - f.y0) * 0.85) * H));
+        let l = 0, ln = 0, r = 0, rn = 0, bg = 0, bn = 0;
+        for (let y = Math.max(0, by0); y <= by1; y++) for (let x = fx0; x < fx1; x++) { if (x < fx0 + fw / 2) { l += g(x, y); ln++; } else { r += g(x, y); rn++; } }
+        const ex0 = (f.x0 - (f.x1 - f.x0) * 0.5) * W, ex1 = (f.x1 + (f.x1 - f.x0) * 0.5) * W, ey1 = (f.y1 + (f.y1 - f.y0) * 0.5) * H;
+        for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) if (x < ex0 || x > ex1 || y > ey1) { bg += g(x, y); bn++; }
+        l /= ln || 1; r /= rn || 1; bg /= bn || 1;
+        const face = (l + r) / 2;
+        lightHint = face < 55 ? "gDark" : bn && bg > 170 && bg - face > 70 ? "gBacklight"
+          : Math.abs(l - r) / Math.max(l, r, 1) > 0.35 ? "gShadow" : null;
+      } catch { lightHint = null; }
+      return lightHint;
     };
     // what is wrong with this frame for this step (a hint key), or null when it is right
     const wrong = (c, f) => {
       if (!f) return "gNoFace";
       const centred = Math.abs(f.cx - 0.5) < 0.16;
       if (c === "selfie" || c === "center") {
-        if (f.w < 0.30) return "gCloser";
-        if (f.w > 0.66) return "gFurther";
+        if (f.h < 0.52) return "gCloser";
+        if (f.h > 0.82) return "gFurther";
         if (!centred || Math.abs(f.cy - 0.48) > 0.17) return "gCentre";
+        if (c === "selfie") {
+          const lit = light(f);
+          if (lit) return lit;
+          if (Math.abs(f.roll) > 10) return "gLevel";
+          if (f.pitch < 0.3 || f.pitch > 0.8) return "gEyeLevel";
+          if (f.shut !== null && f.shut > 0.6) return "gEyes";
+        }
         return Math.abs(f.yaw) > 0.08 ? "gStraight" : null;
       }
       if (c === "portrait") {
-        if (f.w > base.w * 0.68) return "gFar";
+        // passport framing: the whole head 35-55% of the frame height, and clearly
+        // smaller than in the selfie (the step back is part of the liveness check)
+        if (f.h > 0.55 || f.h > base.h * 0.72) return "gFar";
+        if (f.h < 0.35) return "gNear";
         if (!centred) return "gCentre";
-        if (f.bottom > 0.66) return "gShoulders";
-        return Math.abs(f.yaw) > 0.14 ? "gStraight" : null;
+        if (f.bottom > 0.68) return "gShoulders";
+        const lit = light(f);
+        if (lit) return lit;
+        if (Math.abs(f.roll) > 8) return "gLevel";
+        if (Math.abs(f.pitch - base.pitch) > 0.1 || f.pitch < 0.3 || f.pitch > 0.8) return "gEyeLevel";
+        if (Math.abs(f.yaw) > 0.1) return "gStraight";
+        if (f.shut !== null && f.shut > Math.max(0.55, (base.shut ?? 0) + 0.25)) return "gEyes";
+        return null;
       }
       if (c === "up") return f.pitch - base.pitch <= -0.10 ? null : c;
       if (c === "down") return f.pitch - base.pitch >= 0.10 ? null : c;
@@ -643,17 +701,37 @@ function face() {
         count.textContent = "";
       }
       oval.classList.add("done");
-      shots.push(await frame(video));
+      shots.push(c === "portrait" ? await still(video, stream) : await frame(video));
       // what the page measured when it took this photo, for tuning against the server's own reading
-      if (last) track("guided_step", `${c} yaw ${last.yaw.toFixed(2)} pitch ${last.pitch.toFixed(2)} w ${last.w.toFixed(2)}` +
+      if (last) track("guided_step", `${c} yaw ${last.yaw.toFixed(2)} pitch ${last.pitch.toFixed(2)} w ${last.w.toFixed(2)} h ${last.h.toFixed(2)} roll ${last.roll.toFixed(0)} shut ${last.shut?.toFixed(2) ?? "-"}` +
         (base ? ` vs still ${base.yaw.toFixed(2)}/${base.pitch.toFixed(2)}/${base.w.toFixed(2)}` : "") + (timedOut ? " (timed out)" : ""));
-      if (c === "selfie") base = last || measure() || { yaw: 0, pitch: 0.5, w: 0.5 };
+      if (c === "selfie") base = last || measure() || { yaw: 0, pitch: 0.5, w: 0.5, h: 0.6, shut: null };
       if (c === "selfie") await blinkStep();
       if ((c === "left" || c === "right") && last && !firstTurn) firstTurn = last.yaw - base.yaw;
       bar.style.width = "0"; await new Promise(r => setTimeout(r, 450));
     }
     track("guided_done", cues.length);
     return shots;
+  }
+  // The portrait at the camera's full resolution (GET.image makes the profile
+  // picture from it: more detail to keep), where the browser can take a still
+  // that shows the same view as the video; otherwise the video frame.
+  async function still(video, stream) {
+    try {
+      if (window.ImageCapture && window.createImageBitmap && stream) {
+        const bmp = await createImageBitmap(await new ImageCapture(stream.getVideoTracks()[0]).takePhoto());
+        const vw = video.videoWidth, vh = video.videoHeight;
+        if (Math.abs(bmp.width / bmp.height - vw / vh) < 0.02 && bmp.width > vw) {
+          const c = document.createElement("canvas");
+          c.width = bmp.width; c.height = bmp.height;
+          c.getContext("2d").drawImage(bmp, 0, 0);
+          track("portrait_captured", `photo ${bmp.width}x${bmp.height} video ${vw}x${vh}`);
+          return await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
+        }
+      }
+    } catch {}
+    track("portrait_captured", `video ${video.videoWidth}x${video.videoHeight}`);
+    return frame(video);
   }
   function frame(video) {
     const c = document.createElement("canvas");

@@ -105,13 +105,16 @@ def move_seen(move: str, still: facelib.Face, moved: facelib.Face,
     return abs(d_yaw) >= need_yaw, detail
 
 
-def portrait_problem(still: facelib.Face, far: facelib.Face) -> str | None:
-    """Why a step-back photo will not do as a face-and-shoulders portrait."""
+def portrait_problem(still: facelib.Face, far: facelib.Face, img: np.ndarray | None = None) -> str | None:
+    """Why a step-back photo will not do as a face-and-shoulders portrait (the
+    photo GET.image turns into a profile picture): framed like a passport photo,
+    taken at eye level, straight on, in even light. The page guides the person to
+    all of this live; this is the same check on what actually arrived."""
     s = get_settings()
     x, y, w, h = far.box
-    if w < 80:
+    if w < 80 or h / far.img_h < s.portrait_min_height:
         return "portrait_face_too_small"
-    if far.width_ratio > still.width_ratio * s.portrait_max_scale:
+    if far.width_ratio > still.width_ratio * s.portrait_max_scale or h / far.img_h > s.portrait_max_height:
         return "portrait_too_close"
     if abs((x + w / 2) / far.img_w - 0.5) > 0.2:
         return "portrait_not_centred"
@@ -119,6 +122,19 @@ def portrait_problem(still: facelib.Face, far: facelib.Face) -> str | None:
         return "portrait_no_room_below"  # no space for the shoulders under the face
     if abs(far.yaw) > 0.2:
         return "portrait_not_frontal"
+    if abs(facelib.roll_deg(far)) > s.portrait_max_roll:
+        return "portrait_head_tilted"
+    # a phone held low looks up the nose: chin up compared with the straight-on selfie
+    if abs(far.pitch - still.pitch) > s.portrait_max_pitch_change or not 0.25 <= far.pitch <= 0.8:
+        return "portrait_not_eye_level"
+    if img is not None:
+        light = facelib.lighting(img, far)
+        if light["face"] < 60:
+            return "portrait_too_dark"
+        if light["background"] > 170 and light["background"] - light["face"] > 70:
+            return "portrait_backlit"
+        if light["side_ratio"] > 0.35:
+            return "portrait_uneven_light"
     return None
 
 
@@ -142,7 +158,7 @@ def precheck(kind: str, img: np.ndarray, selfie: np.ndarray | None, challenge: l
     if kind == "liveness_move":
         ok, _ = move_seen(challenge[1], still, face, selfie, img)
         return {"ok": ok, "hint": None if ok else "move_not_seen"}
-    problem = portrait_problem(still, face)
+    problem = portrait_problem(still, face, img)
     return {"ok": problem is None, "hint": problem}
 
 
@@ -180,7 +196,7 @@ def three_step(selfie: np.ndarray | None, selfie_embedding: np.ndarray | None, m
                          step="move" if not seen else "portrait", **detail))
     else:
         out.append(check("liveness", PASS, **detail))
-    problem = portrait_problem(still, f_far)
+    problem = portrait_problem(still, f_far, portrait)
     px = {"face_width_px": f_far.box[2], "scale": round(scale, 3)}
     # A badly framed portrait does not put the identity in doubt: it is just not
     # offered as a profile picture ("skipped", with why).

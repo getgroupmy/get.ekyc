@@ -11,13 +11,14 @@ from tests.conftest import ADMIN
 from tests.test_api import BASE
 
 
-def _face(yaw=0.0, pitch=0.55, w=300, cx=0.5, top=0.2, img=(1000, 1000)):
-    """A YuNet row with landmarks giving this yaw and pitch."""
+def _face(yaw=0.0, pitch=0.55, w=300, cx=0.5, top=0.2, img=(1000, 1000), roll=0.0):
+    """A YuNet row with landmarks giving this yaw, pitch and roll (degrees)."""
     iw, ih = img
     x, y = cx * iw - w / 2, top * ih
     eye_y, mouth_y, ex1, ex2 = y + 0.35 * w, y + 0.85 * w, x + 0.3 * w, x + 0.7 * w
     nose = ((ex1 + ex2) / 2 + yaw * (ex2 - ex1), eye_y + pitch * (mouth_y - eye_y))
-    raw = np.array([x, y, w, w * 1.2, ex1, eye_y, ex2, eye_y, *nose, ex1 + 10, mouth_y, ex2 - 10, mouth_y, 0.99], np.float32)
+    lift = np.tan(np.radians(roll)) * (ex2 - ex1)
+    raw = np.array([x, y, w, w * 1.2, ex1, eye_y, ex2, eye_y + lift, *nose, ex1 + 10, mouth_y, ex2 - 10, mouth_y, 0.99], np.float32)
     from app.pipeline.face import Face
     return Face(raw, iw, ih)
 
@@ -54,6 +55,10 @@ def test_move_seen(move, moved, seen):
     (dict(w=180, top=0.15, cx=0.8), "portrait_not_centred"),
     (dict(w=180, top=0.6), "portrait_no_room_below"),
     (dict(w=180, top=0.15, yaw=0.3), "portrait_not_frontal"),
+    (dict(w=150, top=0.15), "portrait_face_too_small"),        # arm's length: the head is too small
+    (dict(w=180, top=0.15, roll=18), "portrait_head_tilted"),
+    (dict(w=180, top=0.15, pitch=0.38), "portrait_not_eye_level"),  # phone held low: chin up
+    (dict(w=180, top=0.15, pitch=0.70), "portrait_not_eye_level"),
 ])
 def test_portrait_framing(far, problem):
     from app.pipeline import liveness
@@ -68,11 +73,13 @@ def test_the_challenge_is_one_random_move():
 
 
 def _far(img: np.ndarray) -> bytes:
-    """The same person, further away: the selfie small, in the upper middle of a wider frame."""
+    """The same person, a step back: the selfie at 70%, in the upper middle of the
+    frame (passport framing, not an arm's-length shot with a tiny face)."""
     h, w = img.shape[:2]
     canvas = np.full((h, w, 3), (200, 205, 210), np.uint8)
-    small = cv2.resize(img, (w // 2, h // 2))
-    canvas[h // 12:h // 12 + h // 2, w // 4:w // 4 + w // 2] = small
+    sh, sw = int(h * 0.7), int(w * 0.7)
+    small = cv2.resize(img, (sw, sh))
+    canvas[h // 12:h // 12 + sh, (w - sw) // 2:(w - sw) // 2 + sw] = small
     return synth.jpeg(canvas)
 
 
@@ -200,6 +207,29 @@ def test_liveness_only_approval_and_rules(client, api_key, need_models, moves_ok
                     files={"selfie": ("s.jpg", synth.jpeg(selfie), "image/jpeg")}, headers=api_key)
     assert r.status_code == 404
     client.delete(f"{BASE}/{s['id']}", headers=api_key)
+
+
+def test_portrait_too_big_for_passport_framing():
+    from app.pipeline import liveness
+    # far enough back from the selfie, but the head still fills the photo
+    assert liveness.portrait_problem(_face(w=900, img=(1000, 1000)), _face(w=540, top=0.05)) == "portrait_too_close"
+
+
+@pytest.mark.parametrize("paint,problem", [
+    (dict(face=150, bg=150), None),
+    (dict(face=40, bg=60), "portrait_too_dark"),
+    (dict(face=90, bg=230), "portrait_backlit"),           # a bright window behind the person
+    (dict(face=150, bg=150, shadow=60), "portrait_uneven_light"),  # half the face in shadow
+])
+def test_portrait_lighting(paint, problem):
+    from app.pipeline import liveness
+    far = _face(w=180, top=0.15)
+    img = np.full((1000, 1000, 3), paint["bg"], np.uint8)
+    x, y, w, h = far.box
+    img[y:y + h, x:x + w] = paint["face"]
+    if "shadow" in paint:
+        img[y:y + h, x + w // 2:x + w] = paint["shadow"]
+    assert liveness.portrait_problem(_face(), far, img) == problem
 
 
 def test_hosted_page_runs_selfie_only(client, api_key, need_models, moves_ok):
