@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # passport framing for the portrait (GET.image's profile picture): the face box's
     # height as a share of the photo's (the page aims for 35-55% of the whole head)
     portrait_min_height: float = 0.2
+    # POST /compare only: when no face is found at the usual confidence, look again at this one
+    # (a dark or heavily edited picture, e.g. an AI profile picture). The match itself decides.
+    compare_retry_score: float = 0.5
     portrait_max_height: float = 0.62
     portrait_max_roll: float = 12.0  # degrees of head tilt
     portrait_max_pitch_change: float = 0.12  # chin up / down against the straight-on selfie

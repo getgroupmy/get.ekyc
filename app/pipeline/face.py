@@ -69,19 +69,28 @@ def _load() -> None:
     global _det, _rec
     if _det is None:
         d = get_settings().models_dir
-        _det = cv2.FaceDetectorYN.create(str(d / "yunet.onnx"), "", (320, 320), 0.7, 0.3, 500)
+        _det = cv2.FaceDetectorYN.create(str(d / "yunet.onnx"), "", (320, 320), DETECT_SCORE, 0.3, 500)
         _rec = cv2.FaceRecognizerSF.create(str(d / "sface.onnx"), "")
 
 
 MIN_FACE_PX = 24  # smaller "faces" are pattern noise (a MyKad's ghost image is ~60-90 px)
 
 
-def _run_detector(img: np.ndarray) -> list[Face]:
+DETECT_SCORE = 0.7  # the detector's usual confidence cut-off
+
+
+def _run_detector(img: np.ndarray, min_score: float = DETECT_SCORE) -> list[Face]:
     h, w = img.shape[:2]
     with _lock:
         _load()
         _det.setInputSize((w, h))
-        _, faces = _det.detect(img)
+        if min_score != DETECT_SCORE:
+            _det.setScoreThreshold(min_score)
+        try:
+            _, faces = _det.detect(img)
+        finally:
+            if min_score != DETECT_SCORE:
+                _det.setScoreThreshold(DETECT_SCORE)
     return [] if faces is None else [Face(f, w, h) for f in faces]
 
 
@@ -91,22 +100,22 @@ def _scaled(face: Face, f: float, w: int, h: int) -> Face:
     return Face(raw, w, h)
 
 
-def detect(img: np.ndarray) -> list[Face]:
+def detect(img: np.ndarray, min_score: float = DETECT_SCORE) -> list[Face]:
     """Faces, best first (size weighted by detector confidence).
 
     When nothing is found, try again on a contrast-corrected copy (dim or
     washed-out photos) and on an enlarged copy (the small portrait on an ID
     card); coordinates always refer to the image given."""
     h, w = img.shape[:2]
-    found = _run_detector(img)
+    found = _run_detector(img, min_score)
     if not found:
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
         lab[..., 0] = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(lab[..., 0])
-        found = _run_detector(cv2.cvtColor(lab, cv2.COLOR_LAB2BGR))
+        found = _run_detector(cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), min_score)
     if not found and max(h, w) < 1600:
         f = min(2.0, 1600 / max(h, w))
         big = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
-        found = [_scaled(x, f, w, h) for x in _run_detector(big)]
+        found = [_scaled(x, f, w, h) for x in _run_detector(big, min_score)]
     found = [x for x in found if min(x.box[2], x.box[3]) >= MIN_FACE_PX]
     found.sort(key=lambda x: float(x.raw[2] * x.raw[3]) * (0.5 + x.score), reverse=True)
     return found

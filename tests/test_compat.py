@@ -46,3 +46,35 @@ def test_compare_contract(client, api_key, need_models):
     r = client.post("/compare", headers=api_key, json={"image1": b64(b"nope"), "image2": b64(portrait)})
     assert r.status_code == 400 and r.json() == {"error": "bad_image"}
     assert client.post("/compare", json={"image1": "", "image2": ""}).status_code == 401
+
+
+def test_compare_looks_again_at_a_face_the_detector_is_unsure_of(client, api_key, need_models, monkeypatch):
+    """A dark or AI-made picture whose face scores under the usual 0.7: /compare
+    looks again at a lower bar and answers with a match score, not no_face."""
+    from app.pipeline import face as facelib
+    real = facelib.detect
+    seen = []
+
+    def unsure(img, min_score=facelib.DETECT_SCORE):  # the second photo's face only clears the lower bar
+        seen.append(min_score)
+        if img.shape[0] == 660 and min_score >= facelib.DETECT_SCORE:
+            return []
+        return real(img, min_score)
+    monkeypatch.setattr(facelib, "detect", unsure)
+    portrait, selfie = synth.jpeg(synth.face_bgr()), synth.jpeg(synth.selfie())  # selfie() is 660 px high
+    r = client.post("/compare", headers=api_key, json={"image1": b64(portrait), "image2": b64(selfie)})
+    assert r.status_code == 200, r.text
+    assert r.json()["verified"] is True and r.json()["low_confidence"] == ["image2"]
+    assert 0.5 in seen
+    # still no face at the lower bar: no_face as before
+    blank = synth.jpeg(np.full((600, 600, 3), 120, np.uint8))
+    r = client.post("/compare", headers=api_key, json={"image1": b64(portrait), "image2": b64(blank)})
+    assert r.status_code == 422 and r.json() == {"error": "no_face", "missing": "image2"}
+
+
+def test_lower_bar_detector_is_put_back(need_models):
+    from app.pipeline import face as facelib
+    img = synth.selfie()
+    facelib.detect(img, 0.5)
+    facelib._load()
+    assert facelib._det.getScoreThreshold() == pytest.approx(facelib.DETECT_SCORE)

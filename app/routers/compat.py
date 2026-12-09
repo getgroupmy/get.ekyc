@@ -59,6 +59,15 @@ def compare(body: CompareBody, client: ApiClient = Depends(require_client), db: 
     except (images.ImageError, binascii.Error, ValueError):
         return _error(400, "bad_image")
     faces1, faces2 = facelib.detect(img1), facelib.detect(img2)
+    # A face the detector is unsure of (deep shadow, an AI-made picture): look again with a lower
+    # bar rather than answer no_face. A wrong "face" here cannot match, so it cannot let anyone in.
+    retried = []
+    if not faces1 and s.compare_retry_score < facelib.DETECT_SCORE:
+        faces1 = facelib.detect(img1, s.compare_retry_score)
+        retried += ["image1"] if faces1 else []
+    if not faces2 and s.compare_retry_score < facelib.DETECT_SCORE:
+        faces2 = facelib.detect(img2, s.compare_retry_score)
+        retried += ["image2"] if faces2 else []
     if not faces1 or not faces2:
         # which photo had no face: image1, image2 or both (the face server only said "no_face")
         missing = "both" if not faces1 and not faces2 else "image1" if not faces1 else "image2"
@@ -67,9 +76,13 @@ def compare(body: CompareBody, client: ApiClient = Depends(require_client), db: 
     # Largest face on each image (on a MyKad that skips the small ghost photo).
     cosine = facelib.similarity(facelib.embed(img1, faces1[0]), facelib.embed(img2, faces2[0]))
     verified = cosine >= s.face_match_threshold
-    audit(db, f"client:{client.id}", "compare." + ("match" if verified else "no_match"), detail=f"{cosine:.3f}")
-    return {"similarity": round(display_score(cosine, s.face_match_threshold), 4), "model": MODEL,
-            "verified": verified, "cosine": round(cosine, 4)}
+    audit(db, f"client:{client.id}", "compare." + ("match" if verified else "no_match"),
+          detail=f"{cosine:.3f}" + (f" low_confidence:{','.join(retried)}" if retried else ""))
+    out = {"similarity": round(display_score(cosine, s.face_match_threshold), 4), "model": MODEL,
+           "verified": verified, "cosine": round(cosine, 4)}
+    if retried:
+        out["low_confidence"] = retried  # found only on the second, lower-bar look
+    return out
 
 
 def health_key_check(request: Request, db: Session) -> JSONResponse | None:
