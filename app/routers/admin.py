@@ -445,7 +445,7 @@ async def try_verification(
     claimed = {k: v.strip() for k, v in (("full_name", full_name), ("document_number", document_number),
                                          ("address", address), ("plate", plate)) if v.strip()} or None
     v = Verification(id="ver_" + secrets.token_hex(12), client_id=c.id,
-                     external_ref="console-test-id" if mode == "id" else "console-test",
+                     external_ref="console-test", checks="id_only" if mode == "id" else "id_selfie",
                      document_type=document_type, country=country, require_liveness=False,
                      liveness_challenge=None, claimed=claimed, is_test=True)
     db.add(v)
@@ -525,7 +525,8 @@ async def try_live(
                if val.strip()} or None
     v = Verification(
         id="ver_" + secrets.token_hex(12), client_id=c.id,
-        external_ref={"id": "console-test-id", "face": f"console-test-face-{rid}"}.get(mode, "console-test"),
+        external_ref=f"console-test-face-{rid}" if mode == "face" else "console-test",
+        checks={"id": "id_only", "face_id": "id_selfie"}.get(mode),
         document_type=document_type, country=country, require_liveness=live,
         liveness_challenge=liveness.new_challenge(lmode) if live else None, claimed=claimed, is_test=True,
         approval_mode=c.test_approval_mode or c.approval_mode or service.default_approval_mode(),

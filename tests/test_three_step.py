@@ -193,7 +193,9 @@ def test_move_not_made_goes_to_a_person_and_other_face_is_rejected(client, api_k
 
 def test_liveness_only_approval_and_rules(client, api_key, need_models, moves_ok):
     selfie = synth.selfie()
-    assert client.post(BASE, json={"document_type": "selfie"}, headers=api_key).status_code == 422  # whose face?
+    anon = client.post(BASE, json={"document_type": "selfie"}, headers=api_key)  # no external_ref: liveness only
+    assert anon.status_code == 201 and anon.json()["checks"] == "selfie_only"
+    client.delete(f"/admin/api/verifications/{anon.json()['id']}", headers=ADMIN)
     s = client.post(BASE, json={"document_type": "selfie", "external_ref": "new-person"}, headers=api_key).json()
     for kind, data in (("selfie", synth.jpeg(selfie)), ("liveness_move", synth.jpeg(selfie)), ("portrait", _far(selfie))):
         _put(client, api_key, s["id"], kind, data)

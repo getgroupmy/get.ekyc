@@ -10,6 +10,7 @@ import 'face_camera.dart';
 import 'pose.dart';
 import 'result.dart';
 import 'strings.dart';
+import 'webview_flow.dart';
 
 /// The native capture flow: every screen is in the app; the server only
 /// receives the photos. Push it as a full-screen route; it pops an [EkycResult].
@@ -65,8 +66,19 @@ class _EkycNativeFlowState extends State<EkycNativeFlow> {
     final s = info!.state;
     if (s == 'expired') return _end(EkycOutcome.expired, t('expired'));
     if (s != 'created') return _end(EkycResult.outcomeOf(s), t('doneMsg'));
+    if (info!.livenessMode == 'three_step' || info!.selfieOnly) return _handOver();
     agreed = !info!.consentNeeded;
     setState(() => step = _Step.welcome);
+  }
+
+  /// Three-step liveness (and so a selfie-only check) is captured by the hosted
+  /// page, whose live guide does the still, the move and the step-back portrait.
+  Future<void> _handOver() async {
+    if (!mounted) return;
+    final r = await Navigator.of(context).push<EkycResult>(MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => EkycWebViewFlow(hostedUrl: widget.hostedUrl, language: widget.language)));
+    if (mounted) Navigator.of(context).pop(r ?? EkycResult(EkycOutcome.cancelled, verificationId: info?.verificationId));
   }
 
   void _end(EkycOutcome o, String msg) => setState(() {

@@ -35,6 +35,12 @@ class Consent(BaseModel):
 
 
 class CreateVerification(BaseModel):
+    checks: Literal["id_selfie", "id_only", "selfie_only"] = Field(
+        default="id_selfie",
+        description="What to check. id_selfie (default): the ID, then a selfie with liveness, matched to the ID "
+                    "photo. id_only: the ID alone, no selfie or liveness. selfie_only: a selfie with three-step "
+                    "liveness and no ID, matched against the face of this external_ref's latest approved ID "
+                    "check when there is one (same as document_type 'selfie').")
     document_type: DocumentType = Field(default="auto", description="auto = detect from the image")
     country: str | None = Field(default=None, pattern=r"^[A-Za-z]{3}$", description="ISO 3166-1 alpha-3, e.g. MYS")
     external_ref: str | None = Field(default=None, max_length=200, description="Your user id")
@@ -109,6 +115,7 @@ def verification_out(v: Verification, required: list[str], *, admin: bool = Fals
         "status": v.status,
         "external_ref": v.external_ref,
         "test": bool(v.is_test),
+        "checks": "selfie_only" if v.document_type == "selfie" else v.checks or "id_selfie",
         "document_type": v.document_type,
         "country": v.country,
         "require_liveness": v.require_liveness,

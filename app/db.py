@@ -80,6 +80,8 @@ class Verification(Base):
     country: Mapped[str | None] = mapped_column(String(3))
     status: Mapped[str] = mapped_column(String(20), index=True, default="created")
     require_liveness: Mapped[bool] = mapped_column(Boolean, default=True)
+    # what the app asked for: id_selfie (default), id_only or selfie_only; None = older rows (id_selfie)
+    checks: Mapped[str | None] = mapped_column(String(12))
     liveness_challenge: Mapped[list | None] = mapped_column(JSON)
     claimed: Mapped[dict | None] = mapped_column(EncryptedJSON)
     result: Mapped[dict | None] = mapped_column(EncryptedJSON)
@@ -254,6 +256,8 @@ def _migrate(engine) -> None:  # noqa: ANN001
             conn.execute(text("ALTER TABLE verifications ADD COLUMN duplicate_face VARCHAR(10)"))
         if "approval_mode" not in cols:
             conn.execute(text("ALTER TABLE verifications ADD COLUMN approval_mode VARCHAR(20)"))
+        if "checks" not in cols:
+            conn.execute(text("ALTER TABLE verifications ADD COLUMN checks VARCHAR(12)"))
         if "consent" not in cols:
             conn.execute(text("ALTER TABLE verifications ADD COLUMN consent JSON"))
         audit_cols = {c["name"] for c in inspect(engine).get_columns("audit_log")}

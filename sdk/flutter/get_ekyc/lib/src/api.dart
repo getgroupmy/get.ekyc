@@ -25,6 +25,10 @@ class EkycSessionInfo {
   String? get documentName => json['document_name'] as String?;
   /// null: depends on the document (detected after the front photo).
   bool? get needsSelfie => json['needs_selfie'] as bool?;
+  /// 'turns', 'three_step' or null (no liveness).
+  String? get livenessMode => json['liveness_mode'] as String?;
+  /// A selfie check with no document (checks: selfie_only).
+  bool get selfieOnly => json['selfie_only'] == true;
   List<String> get livenessChallenge =>
       ((json['liveness_challenge'] as List?) ?? const []).cast<String>();
   bool get consentNeeded => json['consent_needed'] == true;

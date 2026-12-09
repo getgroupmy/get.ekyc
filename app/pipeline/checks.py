@@ -36,15 +36,15 @@ CONFIRMABLE = {"mykad": ("national_id",), "mrz": ("passport", "national_id", "re
 APPROVAL_MODES = ("strict", "standard", "manual")
 
 
-def auto_approval(checks: list[dict], extracted: dict, mode: str = "strict") -> dict:
+def auto_approval(checks: list[dict], extracted: dict, mode: str = "strict", face: bool = True) -> dict:
     if mode == "manual":
         return check("auto_approval", REVIEW, "manual_approval_required", mode=mode, missing=["manual_mode"])
     if mode == "standard":
         return check("auto_approval", PASS, mode=mode, confirmed_by="all_checks_clean")
-    return _strict(checks, extracted)
+    return _strict(checks, extracted, face)
 
 
-def _strict(checks: list[dict], extracted: dict) -> dict:
+def _strict(checks: list[dict], extracted: dict, face_asked: bool = True) -> dict:
     """What an approval without a person needs: the document's details
     confirmed, the selfie matching its photo, and the head-turn liveness passed.
     Anything else goes to a person, however clean it looks."""
@@ -64,10 +64,12 @@ def _strict(checks: list[dict], extracted: dict) -> dict:
         return check("auto_approval", PASS, confirmed_by="enrolled_face" if face.get("status") == PASS else "liveness_only")
     if not chip and not (by.get("document_data", {}).get("status") == PASS and kind in CONFIRMABLE.get(source, ())):
         missing.append("document_confirmed")
-    if face.get("status") != PASS:
-        missing.append("face_match")
-    if by.get("liveness", {}).get("status") != PASS:
-        missing.append("liveness")
+    if face_asked:  # an ID-only check (the app asked for no face) needs the document alone
+        if face.get("status") != PASS:
+            missing.append("face_match")
+        if by.get("liveness", {}).get("status") != PASS:
+            missing.append("liveness")
     if missing:
         return check("auto_approval", REVIEW, "manual_approval_required", missing=missing)
-    return check("auto_approval", PASS, confirmed_by="chip" if chip else source)
+    return check("auto_approval", PASS, confirmed_by="chip" if chip else source,
+                 **({} if face_asked else {"checks": "id_only"}))

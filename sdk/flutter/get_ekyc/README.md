@@ -6,7 +6,7 @@ reaches your server by the signed webhook.
 
 | Mode | Where it runs | Updates |
 |---|---|---|
-| `EkycMode.native` | Native screens in the app: document camera, selfie, head turns captured automatically with on-device face tracking | Wording, steps and checks come from the server; new screens come with SDK updates |
+| `EkycMode.native` | Native screens in the app: document camera, selfie, head turns captured automatically with on-device face tracking. A check with three-step liveness (including `checks: selfie_only`) opens the in-app page for the face steps | Wording, steps and checks come from the server; new screens come with SDK updates |
 | `EkycMode.webView` | GET eKYC's hosted page inside the app (never the external browser) | Everything changes on the server at once, no app update |
 | `GetEkyc.openInBrowser` | The phone's browser, back to the app through your `redirect_url` link | Same as webView |
 

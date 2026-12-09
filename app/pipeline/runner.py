@@ -216,7 +216,7 @@ def run(media: dict[str, bytes], document_type: str, country: str | None, claime
     # default mode for an app that never chose one (see default_approval_mode).
     status, reasons = overall(checks, True)
     if status == "approved":
-        gate = auto_approval(checks, doc.extracted, approval)
+        gate = auto_approval(checks, doc.extracted, approval, face=selfie_only or face_needed)
         checks.append(gate)
         if gate["status"] != PASS:
             status, reasons = "review", [gate["code"]]

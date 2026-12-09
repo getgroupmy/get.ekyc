@@ -58,16 +58,24 @@ def create(body: CreateVerification, request: Request, client: ApiClient = Depen
                                      "birth and place-of-birth code (dashes optional)")
     live = s.liveness_default if body.require_liveness is None else body.require_liveness
     from ..pipeline.catalog import TYPES
+    if body.checks == "selfie_only" and body.document_type not in ("auto", "selfie"):
+        raise HTTPException(422, "checks 'selfie_only' takes no document_type (leave it out)")
+    if body.checks != "selfie_only" and body.document_type == "selfie" and "checks" in body.model_fields_set:
+        raise HTTPException(422, "document_type 'selfie' is a selfie-only check: send checks 'selfie_only'")
+    if body.checks == "selfie_only":
+        body.document_type = "selfie"
     selfie_only = body.document_type == "selfie"
     if selfie_only:
-        if not body.external_ref:
-            raise HTTPException(422, "a selfie check needs external_ref (whose face it is)")
+        # With external_ref the selfie is matched with that user's enrolled face; without, it is liveness only.
         live = True  # a selfie check IS the liveness check
+    elif body.checks == "id_only":
+        live = False  # the document alone
     elif body.document_type != "auto" and not TYPES[body.document_type].needs_selfie:
         live = False  # vehicle documents, medical reports, visas: no person to check
     mode = body.liveness_mode or (liveness.THREE_STEP if selfie_only else "turns")
     v = Verification(
         id="ver_" + secrets.token_hex(12), client_id=client.id, external_ref=body.external_ref,
+        checks=None if selfie_only else body.checks,
         document_type=body.document_type, country=body.country.upper() if body.country else None,
         require_liveness=live, liveness_challenge=liveness.new_challenge(mode) if live else None,
         claimed=body.claimed.model_dump(mode="json", exclude_none=True) if body.claimed else None,

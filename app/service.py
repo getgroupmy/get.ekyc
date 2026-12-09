@@ -33,9 +33,16 @@ def _engine_version() -> str | None:
     return _version_cache[0]
 
 
+def checks_of(v: Verification) -> str:
+    """What the app asked for: id_selfie, id_only or selfie_only."""
+    if v.document_type == "selfie":
+        return "selfie_only"
+    return v.checks or "id_selfie"
+
+
 def face_needed(v: Verification) -> bool:
-    """False only for the console's ID-only test: the document is checked, no face is asked for."""
-    return not (v.is_test and v.external_ref == "console-test-id")
+    """False for an ID-only check: the document is checked, no face is asked for."""
+    return checks_of(v) != "id_only"
 
 
 def required_media(v: Verification) -> list[str]:

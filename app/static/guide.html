@@ -182,6 +182,7 @@ v = httpx.post(f"{BASE}/v1/verifications", headers=headers, json={
 }).json()   # v["id"], v["required_media"], v["liveness_challenge"]</code></pre>
   <h3>Request fields</h3>
   <table><thead><tr><th>Field</th><th>Required</th><th>What it is</th></tr></thead><tbody>
+    <tr><td><code>checks</code></td><td>no</td><td>What to check: <code>id_selfie</code> (default) the ID, then a selfie with liveness matched to the ID photo; <code>id_only</code> the ID alone, no selfie or liveness; <code>selfie_only</code> a selfie with three-step liveness and no ID (see <a href="#selfie-check">Selfie check</a>). The hosted page and SDK show only the steps asked for.</td></tr>
     <tr><td><code>document_type</code></td><td>no</td><td><code>auto</code> (default) or a type from <a href="#types">the list</a>. If you set it and the photo is something else, the case goes to review.</td></tr>
     <tr><td><code>country</code></td><td>no</td><td>ISO alpha-3 (<code>MYS</code>, <code>IDN</code>…). Detected from the document when left out; a mismatch goes to review.</td></tr>
     <tr><td><code>external_ref</code></td><td>recommended</td><td>Your user id (max 200 chars).</td></tr>
@@ -331,10 +332,14 @@ async function verifyEkycWebhook(secret: string, ts: string, raw: string, sig: s
   <p class="mute"><b>Selfie quality:</b> the first selfie's upload also answers <code>ok: false</code> with a hint (<code>selfie_face_too_dark</code>, <code>selfie_face_overexposed</code>, <code>selfie_face_blurry</code>, <code>selfie_face_too_small</code>, <code>selfie_head_tilted</code>, <code>selfie_head_up_or_down</code>, <code>selfie_face_unclear</code>) so the person can retake it at once; the hosted page does. If a soft issue (blur, light, head angle, an unclear face) is still there on submit but liveness passed and the face match passed, it no longer sends the check to review: <code>selfie_quality</code> passes with <code>detail.warning: "selfie_quality_low"</code> and <code>detail.issues</code>. A face too small, no face or more than one face still count.</p>
   <p class="mute">Left and right are checked as a clear turn to either side (front cameras may mirror); up and down by direction. Blink is not offered: it cannot be told reliably from still photos.</p>
 
-  <h3>Selfie check, no document (<code>"document_type": "selfie"</code>)</h3>
-  <p>For a profile photo or a driver going online: the three steps above with no ID. <code>external_ref</code> is required. The selfie is matched against the face from that user's latest approved <i>identity</i> verification (<code>face_match</code>, <code>id_photo: "enrolled"</code>); with none on file, <code>face_match</code> is <code>skipped</code> (<code>no_enrolled_face</code>) and an approval means "a live person" only (<code>auto_approval.confirmed_by</code> is <code>enrolled_face</code> or <code>liveness_only</code>; <code>extracted.enrolled</code> says which). A selfie check never becomes the enrolled face itself. The hosted link works for it too: the page skips the document steps.</p>
+  <h3 id="selfie-check">Selfie check, no document (<code>"checks": "selfie_only"</code>)</h3>
+  <p>For a profile photo or a driver going online: the three steps above with no ID (<code>"document_type": "selfie"</code> does the same). Send <code>external_ref</code> to match the face: the selfie is matched against the face from that user's latest approved <i>identity</i> verification (<code>face_match</code>, <code>id_photo: "enrolled"</code>); with none on file, <code>face_match</code> is <code>skipped</code> (<code>no_enrolled_face</code>) and an approval means "a live person" only (<code>auto_approval.confirmed_by</code> is <code>enrolled_face</code> or <code>liveness_only</code>; <code>extracted.enrolled</code> says which). A selfie check never becomes the enrolled face itself. The hosted link works for it too: the page skips the document steps.</p>
   <pre><code>curl -s BASE/v1/verifications -H "X-API-Key: $EKYC_KEY" -H "Content-Type: application/json" \
-  -d '{"document_type": "selfie", "external_ref": "driver-1042"}'</code></pre>
+  -d '{"checks": "selfie_only", "external_ref": "driver-1042"}'</code></pre>
+  <h3>ID only (<code>"checks": "id_only"</code>)</h3>
+  <p>The document alone: read, checked for tampering, expiry, the details your user typed and duplicates, with no selfie and no liveness. The hosted page stops after the document. With <code>approval_mode</code> <code>strict</code> it is approved on its own only when the document's details are confirmed by the machine (<code>auto_approval.detail.checks</code> is <code>id_only</code>); it says the document is genuine and readable, not who is holding it.</p>
+  <pre><code>curl -s BASE/v1/verifications -H "X-API-Key: $EKYC_KEY" -H "Content-Type: application/json" \
+  -d '{"checks": "id_only", "document_type": "passport", "external_ref": "user-77"}'</code></pre>
 </section>
 
 <section id="fields">
