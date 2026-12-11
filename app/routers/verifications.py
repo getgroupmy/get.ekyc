@@ -65,8 +65,19 @@ def create(body: CreateVerification, request: Request, client: ApiClient = Depen
     if body.checks == "selfie_only":
         body.document_type = "selfie"
     selfie_only = body.document_type == "selfie"
+    if body.enrol and not selfie_only:
+        raise HTTPException(422, "enrol is for checks 'selfie_only'")
+    if body.enrol and not body.external_ref:
+        raise HTTPException(422, "enrol needs external_ref (whose face it is)")
+    upgraded = None
+    if selfie_only and service.enrolled_verification(db, client.id, body.external_ref) is None and not body.enrol:
+        # Nothing to match the selfie with: by default the person does a full eKYC (ID, then the
+        # selfie with liveness), which becomes their record. enrol: true takes the selfie alone instead.
+        body.document_type, body.checks, selfie_only = "auto", "id_selfie", False
+        body.liveness_mode = body.liveness_mode or liveness.THREE_STEP
+        live = True
+        upgraded = {"from": "selfie_only", "reason": "no_face_on_record"}
     if selfie_only:
-        # With external_ref the selfie is matched with that user's enrolled face; without, it is liveness only.
         live = True  # a selfie check IS the liveness check
     elif body.checks == "id_only":
         live = False  # the document alone
@@ -75,7 +86,7 @@ def create(body: CreateVerification, request: Request, client: ApiClient = Depen
     mode = body.liveness_mode or (liveness.THREE_STEP if selfie_only else "turns")
     v = Verification(
         id="ver_" + secrets.token_hex(12), client_id=client.id, external_ref=body.external_ref,
-        checks=None if selfie_only else body.checks,
+        checks=("selfie_enrol" if body.enrol else None) if selfie_only else body.checks,
         document_type=body.document_type, country=body.country.upper() if body.country else None,
         require_liveness=live, liveness_challenge=liveness.new_challenge(mode) if live else None,
         claimed=body.claimed.model_dump(mode="json", exclude_none=True) if body.claimed else None,
@@ -95,7 +106,10 @@ def create(body: CreateVerification, request: Request, client: ApiClient = Depen
     audit(db, f"client:{client.id}", "verification.created", v.id,
           f"consent {body.consent.version}" if body.consent else "no consent recorded")
     db.flush()
-    return {**verification_out(v, service.required_media(v)), **link}
+    out = {**verification_out(v, service.required_media(v)), **link}
+    if upgraded:
+        out["upgraded"] = upgraded
+    return out
 
 
 @router.post("/{vid}/link")

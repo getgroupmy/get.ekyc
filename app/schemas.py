@@ -41,6 +41,11 @@ class CreateVerification(BaseModel):
                     "photo. id_only: the ID alone, no selfie or liveness. selfie_only: a selfie with three-step "
                     "liveness and no ID, matched against the face of this external_ref's latest approved ID "
                     "check when there is one (same as document_type 'selfie').")
+    enrol: bool = Field(
+        default=False,
+        description="selfie_only, for a user with no face on record: take this live selfie as their record "
+                    "(their profile picture) instead of asking for their ID. Needs external_ref. Without it, a "
+                    "selfie check for a user with no face on record becomes a full ID + selfie check.")
     document_type: DocumentType = Field(default="auto", description="auto = detect from the image")
     country: str | None = Field(default=None, pattern=r"^[A-Za-z]{3}$", description="ISO 3166-1 alpha-3, e.g. MYS")
     external_ref: str | None = Field(default=None, max_length=200, description="Your user id")
@@ -116,6 +121,7 @@ def verification_out(v: Verification, required: list[str], *, admin: bool = Fals
         "external_ref": v.external_ref,
         "test": bool(v.is_test),
         "checks": "selfie_only" if v.document_type == "selfie" else v.checks or "id_selfie",
+        "enrol": v.checks == "selfie_enrol",
         "document_type": v.document_type,
         "country": v.country,
         "require_liveness": v.require_liveness,

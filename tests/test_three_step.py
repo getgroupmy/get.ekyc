@@ -151,7 +151,8 @@ def test_passport_with_three_step_liveness_is_approved(client, api_key, need_mod
         sc = {x["name"]: x for x in so["result"]["checks"]}
         assert sc["face_match"]["status"] == "pass" and sc["face_match"]["detail"]["id_photo"] == "enrolled"
         assert so["status"] == "approved" and sc["auto_approval"]["detail"]["confirmed_by"] == "enrolled_face"
-        assert so["result"]["extracted"] == {"document_type": "selfie", "document_category": "selfie", "enrolled": True}
+        assert so["result"]["extracted"] == {"document_type": "selfie", "document_category": "selfie", "enrolled": True,
+                                           "enrolled_from": "id"}
         # a selfie check never becomes the enrolled face itself
         from app import service
         from app.db import session_scope
@@ -167,7 +168,7 @@ def test_passport_with_three_step_liveness_is_approved(client, api_key, need_mod
 def test_move_not_made_goes_to_a_person_and_other_face_is_rejected(client, api_key, need_models, moves_ok):
     selfie = synth.selfie()
     moves_ok.seen = False
-    s = client.post(BASE, json={"document_type": "selfie", "external_ref": "nobody-yet"}, headers=api_key).json()
+    s = client.post(BASE, json={"document_type": "selfie", "external_ref": "nobody-yet", "enrol": True}, headers=api_key).json()
     _put(client, api_key, s["id"], "selfie", synth.jpeg(selfie))
     assert _put(client, api_key, s["id"], "liveness_move", synth.jpeg(selfie))["check"] == {"ok": False, "hint": "move_not_seen"}
     _put(client, api_key, s["id"], "portrait", _far(selfie))
@@ -180,7 +181,7 @@ def test_move_not_made_goes_to_a_person_and_other_face_is_rejected(client, api_k
 
     # no face in the step-back photo: rejected
     moves_ok.seen = True
-    s = client.post(BASE, json={"document_type": "selfie", "external_ref": "nobody-yet"}, headers=api_key).json()
+    s = client.post(BASE, json={"document_type": "selfie", "external_ref": "nobody-yet", "enrol": True}, headers=api_key).json()
     _put(client, api_key, s["id"], "selfie", synth.jpeg(selfie))
     _put(client, api_key, s["id"], "liveness_move", synth.jpeg(selfie))
     blank = _put(client, api_key, s["id"], "portrait", synth.jpeg(np.full((660, 640, 3), 128, np.uint8)))
@@ -191,24 +192,85 @@ def test_move_not_made_goes_to_a_person_and_other_face_is_rejected(client, api_k
     client.delete(f"{BASE}/{s['id']}", headers=api_key)
 
 
-def test_liveness_only_approval_and_rules(client, api_key, need_models, moves_ok):
+def test_no_face_on_record_means_ekyc_unless_the_app_enrols_a_selfie(client, api_key, need_models, moves_ok):
     selfie = synth.selfie()
-    anon = client.post(BASE, json={"document_type": "selfie"}, headers=api_key)  # no external_ref: liveness only
-    assert anon.status_code == 201 and anon.json()["checks"] == "selfie_only"
-    client.delete(f"/admin/api/verifications/{anon.json()['id']}", headers=ADMIN)
-    s = client.post(BASE, json={"document_type": "selfie", "external_ref": "new-person"}, headers=api_key).json()
+    # nobody to match with: a full ID + selfie check instead, by default
+    up = client.post(BASE, json={"document_type": "selfie", "external_ref": "new-person"}, headers=api_key)
+    assert up.status_code == 201
+    u = up.json()
+    assert u["checks"] == "id_selfie" and u["upgraded"] == {"from": "selfie_only", "reason": "no_face_on_record"}
+    assert u["required_media"] == ["document_front", "selfie", "liveness_move", "portrait"]
+    client.delete(f"{BASE}/{u['id']}", headers=api_key)
+    anon = client.post(BASE, json={"checks": "selfie_only"}, headers=api_key).json()  # no external_ref: no record either
+    assert anon["checks"] == "id_selfie" and anon["upgraded"]["reason"] == "no_face_on_record"
+    client.delete(f"{BASE}/{anon['id']}", headers=api_key)
+    assert client.post(BASE, json={"checks": "selfie_only", "enrol": True}, headers=api_key).status_code == 422  # whose?
+    assert client.post(BASE, json={"checks": "id_only", "enrol": True, "external_ref": "x"}, headers=api_key).status_code == 422
+
+    # the app asks for the selfie alone: it becomes the record
+    s = client.post(BASE, json={"checks": "selfie_only", "external_ref": "new-person", "enrol": True}, headers=api_key).json()
+    assert s["checks"] == "selfie_only" and s["enrol"] is True and "upgraded" not in s
     for kind, data in (("selfie", synth.jpeg(selfie)), ("liveness_move", synth.jpeg(selfie)), ("portrait", _far(selfie))):
         _put(client, api_key, s["id"], kind, data)
     client.post(f"{BASE}/{s['id']}/submit", headers=api_key)
     out = client.get(f"{BASE}/{s['id']}", headers=api_key).json()
     c = {x["name"]: x for x in out["result"]["checks"]}
     assert out["status"] == "approved" and c["auto_approval"]["detail"]["confirmed_by"] == "liveness_only"
-    assert out["result"]["extracted"]["enrolled"] is False
-    # ...and it enrols nobody: reauth still has no verified identity for them
+    assert out["result"]["extracted"]["enrolment"] is True and out["result"]["extracted"]["enrolled_from"] is None
+
+    # later: a random selfie check is matched with that enrolled selfie
+    again = client.post(BASE, json={"checks": "selfie_only", "external_ref": "new-person"}, headers=api_key).json()
+    assert again["checks"] == "selfie_only" and "upgraded" not in again and again["enrol"] is False
+    for kind, data in (("selfie", synth.jpeg(synth.selfie(3))), ("liveness_move", synth.jpeg(selfie)), ("portrait", _far(selfie))):
+        _put(client, api_key, again["id"], kind, data)
+    client.post(f"{BASE}/{again['id']}/submit", headers=api_key)
+    ao = client.get(f"{BASE}/{again['id']}", headers=api_key).json()
+    ac = {x["name"]: x for x in ao["result"]["checks"]}
+    assert ac["face_match"]["status"] == "pass" and ao["status"] == "approved"
+    assert ac["auto_approval"]["detail"]["confirmed_by"] == "enrolled_face" and ao["result"]["extracted"]["enrolled_from"] == "selfie"
+    # ...and reauth knows them now
     r = client.post(f"{BASE}/reauth", data={"external_ref": "new-person"},
                     files={"selfie": ("s.jpg", synth.jpeg(selfie), "image/jpeg")}, headers=api_key)
-    assert r.status_code == 404
-    client.delete(f"{BASE}/{s['id']}", headers=api_key)
+    assert r.status_code == 200 and r.json()["match"] is True
+
+    # the app turns ID on: ID + face again, and the new selfie is checked against the record
+    idv = client.post(BASE, json={"document_type": "passport", "liveness_mode": "three_step", "external_ref": "new-person"},
+                      headers=api_key).json()
+    _put(client, api_key, idv["id"], "document_front", synth.passport_image(synth.td3_lines(number="T58585858"), synth.face_bgr()))
+    for kind, data in (("selfie", synth.jpeg(selfie)), ("liveness_move", synth.jpeg(selfie)), ("portrait", _far(selfie))):
+        _put(client, api_key, idv["id"], kind, data)
+    client.post(f"{BASE}/{idv['id']}/submit", headers=api_key)
+    io_ = client.get(f"{BASE}/{idv['id']}", headers=api_key).json()
+    ic = {x["name"]: x for x in io_["result"]["checks"]}
+    assert ic["record_match"]["status"] == "pass" and ic["record_match"]["detail"]["record_from"] == "selfie"
+    assert io_["status"] == "approved", io_["reasons"]
+    for vid in (s["id"], again["id"], idv["id"]):
+        client.delete(f"{BASE}/{vid}", headers=api_key)
+
+
+def test_id_check_with_another_face_than_the_record_goes_to_a_person(client, api_key, need_models, moves_ok):
+    selfie = synth.selfie()
+    s = client.post(BASE, json={"checks": "selfie_only", "external_ref": "swap-1", "enrol": True}, headers=api_key).json()
+    for kind, data in (("selfie", synth.jpeg(selfie)), ("liveness_move", synth.jpeg(selfie)), ("portrait", _far(selfie))):
+        _put(client, api_key, s["id"], kind, data)
+    client.post(f"{BASE}/{s['id']}/submit", headers=api_key)
+    assert client.get(f"{BASE}/{s['id']}", headers=api_key).json()["status"] == "approved"
+    # someone else's face on record (as if the account changed hands)
+    from app.db import Verification, session_scope
+    with session_scope() as db:
+        rnd = np.random.default_rng(7).standard_normal(128).astype(np.float32)
+        db.get(Verification, s["id"]).face_embedding = (rnd / np.linalg.norm(rnd)).tobytes()
+    idv = client.post(BASE, json={"document_type": "passport", "external_ref": "swap-1", "require_liveness": False},
+                      headers=api_key).json()
+    _put(client, api_key, idv["id"], "document_front", synth.passport_image(synth.td3_lines(number="T59595959"), synth.face_bgr()))
+    _put(client, api_key, idv["id"], "selfie", synth.jpeg(selfie))
+    client.post(f"{BASE}/{idv['id']}/submit", headers=api_key)
+    out = client.get(f"{BASE}/{idv['id']}", headers=api_key).json()
+    c = {x["name"]: x for x in out["result"]["checks"]}
+    assert c["record_match"]["code"] == "record_face_mismatch"
+    assert out["status"] == "review" and "record_face_mismatch" in out["reasons"]
+    for vid in (s["id"], idv["id"]):
+        client.delete(f"{BASE}/{vid}", headers=api_key)
 
 
 def test_portrait_too_big_for_passport_framing():
@@ -236,7 +298,7 @@ def test_portrait_lighting(paint, problem):
 
 def test_hosted_page_runs_selfie_only(client, api_key, need_models, moves_ok):
     selfie = synth.selfie()
-    v = client.post(BASE, json={"document_type": "selfie", "external_ref": "hosted-selfie", "test": True},
+    v = client.post(BASE, json={"document_type": "selfie", "external_ref": "hosted-selfie", "enrol": True, "test": True},
                     headers=api_key).json()
     t = v["hosted_url"].rsplit("/", 1)[-1]
     info = client.get(f"/v1/hosted/{t}").json()

@@ -40,7 +40,7 @@ def test_id_only_asks_for_the_document_alone_and_can_approve(client, api_key, ne
 
 def test_selfie_only_runs_liveness_without_an_id(client, api_key, need_models, moves_ok):
     selfie = synth.selfie()
-    v = client.post(BASE, json={"checks": "selfie_only"}, headers=api_key).json()  # no external_ref: liveness only
+    v = client.post(BASE, json={"checks": "selfie_only", "external_ref": "co-1", "enrol": True}, headers=api_key).json()
     assert v["checks"] == "selfie_only" and v["document_type"] == "selfie" and v["liveness_mode"] == "three_step"
     assert v["required_media"] == ["selfie", "liveness_move", "portrait"]
     for kind, data in (("selfie", synth.jpeg(selfie)), ("liveness_move", synth.jpeg(selfie)), ("portrait", _far(selfie))):

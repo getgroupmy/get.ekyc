@@ -240,16 +240,40 @@ def default_approval_mode() -> str:
 
 
 def enrolled_verification(db: Session, client_id: str, external_ref: str | None) -> Verification | None:
-    """The person's latest approved IDENTITY verification with a face. A
-    selfie-only check never enrols anyone: it has no document behind it."""
+    """The face on record for this user: their latest approved IDENTITY
+    verification with a face, else (no ID on record) the live selfie the app
+    enrolled as their record (checks selfie_only with enrol). An ordinary
+    selfie check never becomes the record."""
     if not external_ref:
         return None
-    return db.scalars(select(Verification).where(Verification.client_id == client_id,
-                                                 Verification.external_ref == external_ref,
-                                                 Verification.status == "approved",
-                                                 Verification.document_type != "selfie",
-                                                 Verification.face_embedding.is_not(None))
+    base = select(Verification).where(Verification.client_id == client_id, Verification.external_ref == external_ref,
+                                      Verification.status == "approved", Verification.face_embedding.is_not(None))
+    by_id = db.scalars(base.where(Verification.document_type != "selfie")
+                       .order_by(Verification.completed_at.desc()).limit(1)).first()
+    if by_id is not None:
+        return by_id
+    return db.scalars(base.where(Verification.document_type == "selfie", Verification.checks == "selfie_enrol")
                       .order_by(Verification.completed_at.desc()).limit(1)).first()
+
+
+def record_check(db: Session, v: Verification, embedding: np.ndarray | None) -> dict | None:
+    """An ID check for a user who already has a face on record: is the new selfie
+    the same person? A different face goes to a person (an account taken over,
+    or someone else's ID)."""
+    if v.document_type == "selfie" or embedding is None or not v.external_ref:
+        return None
+    rec = enrolled_verification(db, v.client_id, v.external_ref)
+    if rec is None or rec.id == v.id:
+        return None
+    s = get_settings()
+    sim = facelib.similarity(embedding, np.frombuffer(rec.face_embedding, np.float32))
+    detail = {"similarity": round(sim, 4), "threshold": s.face_match_threshold, "record": rec.id,
+              "record_from": "selfie" if rec.document_type == "selfie" else "id"}
+    if sim >= s.face_match_threshold:
+        return check("record_match", PASS, **detail)
+    if sim >= s.face_review_threshold:
+        return check("record_match", REVIEW, "record_face_uncertain", **detail)
+    return check("record_match", REVIEW, "record_face_mismatch", **detail)
 
 
 def enrolled_face(db: Session, client_id: str, external_ref: str | None) -> np.ndarray | None:
@@ -313,6 +337,18 @@ def _process(verification_id: str) -> None:
                 reasons = [r for r in reasons if r not in ("manual_approval_required", "duplicate_face")] + ["duplicate_face"]
             blocked = None if v.is_test else blocked_face(db, outcome.selfie_embedding)
             extra = [dup]
+            rec = record_check(db, v, outcome.selfie_embedding)
+            if rec is not None:
+                extra.append(rec)
+                if rec["status"] == REVIEW and status != "rejected":
+                    reasons = [r for r in reasons if r != "manual_approval_required"] + [rec["code"]]
+                    status = "review"
+            if v.document_type == "selfie":
+                ev = enrolled_verification(db, v.client_id, v.external_ref)
+                outcome.extracted["enrolled_from"] = None if ev is None or ev.id == v.id else (
+                    "selfie" if ev.document_type == "selfie" else "id")
+                if v.checks == "selfie_enrol" and outcome.extracted["enrolled_from"] is None:
+                    outcome.extracted["enrolment"] = True  # this selfie becomes the record once approved
             if blocked:
                 extra.append(check("blocklist", "fail", "face_blocklisted", **blocked))
                 status = "rejected"

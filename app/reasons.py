@@ -33,6 +33,8 @@ MESSAGES = {
     "closed_by_client": "The app that asked for this verification closed it.",
     "test_duplicates_off": "Test run: the duplicate check is switched off for this app's tests.",
     "no_enrolled_face": "No verified identity yet to compare this selfie with.",
+    "record_face_uncertain": "The selfie could not be matched with confidence to the face on record for this account.",
+    "record_face_mismatch": "The selfie does not match the face on record for this account.",
     "liveness_face_mismatch": "The liveness frames do not match the selfie.",
     "duplicate_document": "This document was already used by another account.",
     "duplicate_face": "This person appears to be verified under another account.",
