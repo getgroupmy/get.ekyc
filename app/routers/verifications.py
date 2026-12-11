@@ -70,7 +70,7 @@ def create(body: CreateVerification, request: Request, client: ApiClient = Depen
     if body.enrol and not body.external_ref:
         raise HTTPException(422, "enrol needs external_ref (whose face it is)")
     upgraded = None
-    if selfie_only and service.enrolled_verification(db, client.id, body.external_ref) is None and not body.enrol:
+    if selfie_only and service.enrolled_verification(db, client.id, body.external_ref, test=body.test) is None and not body.enrol:
         # Nothing to match the selfie with: by default the person does a full eKYC (ID, then the
         # selfie with liveness), which becomes their record. enrol: true takes the selfie alone instead.
         body.document_type, body.checks, selfie_only = "auto", "id_selfie", False
@@ -375,7 +375,7 @@ async def detect_document(file: UploadFile = File(...), client: ApiClient = Depe
 
 
 @router.post("/reauth", tags=["verifications"])
-async def reauthenticate(external_ref: str = Form(...), selfie: UploadFile = File(...),
+async def reauthenticate(external_ref: str = Form(...), selfie: UploadFile = File(...), test: bool = Form(False),
                          client: ApiClient = Depends(require_client), db: Session = Depends(get_db)):
     """Is this the person who was verified as `external_ref`? For a driver going
     online or a random check mid-shift: the new selfie is matched against the
@@ -384,7 +384,7 @@ async def reauthenticate(external_ref: str = Form(...), selfie: UploadFile = Fil
 
     from ..pipeline import face as facelib
     s = get_settings()
-    v = service.enrolled_verification(db, client.id, external_ref)
+    v = service.enrolled_verification(db, client.id, external_ref, test=test)  # test: match a test record
     if v is None:
         raise HTTPException(404, "no approved verification with a face for this external_ref")
     limit = s.max_upload_mb * 1024 * 1024

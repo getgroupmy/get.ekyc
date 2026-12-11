@@ -159,7 +159,7 @@ def test_passport_with_three_step_liveness_is_approved(client, api_key, need_mod
         with session_scope() as db:
             from app.db import ApiClient, Verification
             cid = db.get(Verification, vid).client_id
-            assert service.enrolled_verification(db, cid, "three-1").id == vid
+            assert service.enrolled_verification(db, cid, "three-1", test=False).id == vid
         client.delete(f"{BASE}/{s['id']}", headers=api_key)
     finally:
         client.delete(f"{BASE}/{vid}", headers=api_key)
@@ -402,3 +402,28 @@ def test_the_page_asks_again_for_a_dark_or_blurry_first_selfie(need_models):
     html = open("app/static/hosted.html").read()
     for key in liveness.SELFIE_RETAKE:
         assert html.count(f"selfie_{key}:") == 2, key  # English and Malay
+
+
+def test_test_and_real_faces_on_record_are_kept_apart(client, api_key, need_models, moves_ok):
+    selfie = synth.selfie()
+
+    def enrol(test):
+        s = client.post(BASE, json={"checks": "selfie_only", "external_ref": "apart-1", "enrol": True, "test": test},
+                        headers=api_key).json()
+        for kind, data in (("selfie", synth.jpeg(selfie)), ("liveness_move", synth.jpeg(selfie)), ("portrait", _far(selfie))):
+            _put(client, api_key, s["id"], kind, data)
+        client.post(f"{BASE}/{s['id']}/submit", headers=api_key)
+        assert client.get(f"{BASE}/{s['id']}", headers=api_key).json()["status"] == "approved"
+        return s["id"]
+
+    t = enrol(True)  # a face on record from a TEST check only
+    real = client.post(BASE, json={"checks": "selfie_only", "external_ref": "apart-1"}, headers=api_key).json()
+    assert real["upgraded"]["reason"] == "no_face_on_record"  # a real check does not use the test face
+    test = client.post(BASE, json={"checks": "selfie_only", "external_ref": "apart-1", "test": True}, headers=api_key).json()
+    assert "upgraded" not in test and test["checks"] == "selfie_only"
+    sel = ("s.jpg", synth.jpeg(selfie), "image/jpeg")
+    assert client.post(f"{BASE}/reauth", data={"external_ref": "apart-1"}, files={"selfie": sel}, headers=api_key).status_code == 404
+    assert client.post(f"{BASE}/reauth", data={"external_ref": "apart-1", "test": "true"}, files={"selfie": sel},
+                       headers=api_key).json()["match"] is True
+    for vid in (t, real["id"], test["id"]):
+        client.delete(f"{BASE}/{vid}", headers=api_key)
