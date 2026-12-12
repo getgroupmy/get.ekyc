@@ -78,6 +78,8 @@ MIN_FACE_PX = 24  # smaller "faces" are pattern noise (a MyKad's ghost image is 
 
 DETECT_SCORE = 0.7  # the detector's usual confidence cut-off
 
+SHRINK_SIDE = 960  # a photo bigger than this is also searched at this size
+
 
 def _run_detector(img: np.ndarray, min_score: float = DETECT_SCORE) -> list[Face]:
     h, w = img.shape[:2]
@@ -103,11 +105,17 @@ def _scaled(face: Face, f: float, w: int, h: int) -> Face:
 def detect(img: np.ndarray, min_score: float = DETECT_SCORE) -> list[Face]:
     """Faces, best first (size weighted by detector confidence).
 
-    When nothing is found, try again on a contrast-corrected copy (dim or
-    washed-out photos) and on an enlarged copy (the small portrait on an ID
+    When nothing is found, try again on a shrunk copy (a close-up selfie from a
+    phone's full-size camera: the face is then too big for the detector, which
+    finds faces up to a few hundred pixels), on a contrast-corrected copy (dim
+    or washed-out photos) and on an enlarged copy (the small portrait on an ID
     card); coordinates always refer to the image given."""
     h, w = img.shape[:2]
     found = _run_detector(img, min_score)
+    if not found and max(h, w) > SHRINK_SIDE:
+        f = SHRINK_SIDE / max(h, w)
+        small = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+        found = [_scaled(x, f, w, h) for x in _run_detector(small, min_score)]
     if not found:
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
         lab[..., 0] = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(lab[..., 0])
