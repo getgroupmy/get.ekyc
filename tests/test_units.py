@@ -118,6 +118,43 @@ def test_face_engine_finds_dim_and_small_faces_and_reports_quality(need_models):
     assert face.similarity(a, b) > 0.95  # mirrored-average embedding is pose-symmetric
 
 
+def test_face_engine_finds_a_close_up_selfie_from_a_full_size_camera(need_models):
+    """A phone's full-size photo, capped at images.MAX_SIDE, with the face filling
+    the frame: too big for the detector at that size, found on the shrunk copy,
+    its box given in the photo's own pixels."""
+    import cv2
+    from app.pipeline import face, images
+    from tests import synth
+    close = synth.face_bgr()[20:260, 150:330]
+    f = images.MAX_SIDE / max(close.shape[:2])
+    big = cv2.resize(close, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
+    assert not face._run_detector(big), "the detector alone misses it (the case being fixed)"
+    found = face.detect(big)
+    assert found, "shrink retry"
+    x, y, w, h = found[0].box
+    assert found[0].img_w == big.shape[1] and w > 0.35 * big.shape[1] and 0 <= x < big.shape[1]
+    assert face.quality(big, found[0])["face_px"] > 80
+    assert face.embed(big, found[0]) is not None
+
+
+def test_decode_turns_a_sideways_phone_photo_upright():
+    """iPhones store the camera's pixels sideways with an EXIF orientation tag."""
+    import io
+    import numpy as np
+    from PIL import Image
+    from app.pipeline import images
+    tall = np.zeros((300, 200, 3), np.uint8)
+    tall[:100] = 255  # white on top when upright
+    sideways = Image.fromarray(tall).rotate(90, expand=True)  # stored 200 tall x 300 wide
+    exif = Image.Exif()
+    exif[0x0112] = 6  # "rotate 90 CW to view"
+    buf = io.BytesIO()
+    sideways.save(buf, "JPEG", exif=exif.tobytes())
+    out = images.decode(buf.getvalue())
+    assert out.shape[:2] == (300, 200)
+    assert out[:90].mean() > 200 and out[-90:].mean() < 50
+
+
 def test_passive_liveness_when_model_present(need_models):
     import cv2
     import pytest
